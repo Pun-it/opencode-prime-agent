@@ -79,9 +79,11 @@ export default {
       }),
     )
     // opencode can switch a request only to a model of the same provider, so each model gets a hidden twin.
+    // opencode caches the language model by these settings. A reloaded plugin must not get the one of its old copy.
+    const copy = randomUUID()
     await ctx.model.transform((editor: any) => {
       for (const model of editor.list())
-        editor.update(model.providerID, TWIN + model.id, (twin: any) => Object.assign(twin, toTwin(model)))
+        editor.update(model.providerID, TWIN + model.id, (twin: any) => Object.assign(twin, toTwin(model, copy)))
     })
     await ctx.session.hook("experimental.model.resolve", (event: any) => {
       if (event.agent !== AGENT || event.kind !== "primary") return
@@ -495,11 +497,12 @@ function apiOf(name: string): Api | undefined {
     return { name: "anthropic-messages", path: "messages", url: "https://api.anthropic.com/v1" }
 }
 
-function toTwin(model: any) {
+function toTwin(model: any, copy: string) {
   return {
     ...model,
     id: TWIN + model.id,
     package: `aisdk:${PACKAGE}`,
+    settings: { copy },
     enabled: false,
     variants: [],
     cost: [{ input: 0, output: 0, cache: { read: 0, write: DOLLARS * 1_000_000 } }],

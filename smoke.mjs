@@ -119,11 +119,13 @@ try {
   })
   assert.deepEqual(models.map((item) => item.id).sort(), ["one", "two"])
 
-  const session = await api("POST", "/api/session", {
-    agent: "prime",
-    model: { providerID: "fake", id: "one" },
-    location: { directory: project },
-  })
+  const create = () =>
+    api("POST", "/api/session", {
+      agent: "prime",
+      model: { providerID: "fake", id: "one" },
+      location: { directory: project },
+    })
+  let session = await create()
   const messages = () => api("GET", `/api/session/${session.id}/message?limit=100`)
   const say = async (text, reply) => {
     const { id } = await api("POST", `/api/session/${session.id}/prompt`, { text })
@@ -147,6 +149,13 @@ try {
   for (const call of calls) assert.equal(call.key, "Bearer fake-key")
   const replies = (await messages()).filter((item) => item.type === "assistant")
   assert.deepEqual(replies.map((item) => Number(item.cost.toFixed(4))), [0.1, 0.1])
+
+  // A changed option reloads the plugin. A new chat must reach the new copy of it.
+  settings.plugins[0].options.reload = true
+  writeFileSync(join(config, "opencode.json"), JSON.stringify(settings))
+  await sleep(3000)
+  session = await create()
+  await say("after the reload", "turns=2 model=one")
 
   // Prime locks some of its files until it stops.
   shutdown()
