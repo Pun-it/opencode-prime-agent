@@ -1,7 +1,7 @@
 // Runs the real opencode and the real Prime Agent in a temporary home, with a fake key and a fake model server.
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
@@ -35,7 +35,9 @@ await new Promise((resolve) => probe.close(resolve))
 const home = mkdtempSync(join(windows ? tmpdir() : "/tmp", "prime-smoke-"))
 const project = join(home, "project")
 const config = join(home, "config", "opencode")
-for (const folder of [project, config]) mkdirSync(folder, { recursive: true })
+for (const folder of [join(home, "real"), config]) mkdirSync(folder, { recursive: true })
+// Prime saves the real path of a linked folder, and opencode saves the link.
+symlinkSync(join(home, "real"), project, "junction")
 const cost = [{ input: 1000, output: 0, cache: { read: 0, write: 0 } }]
 const settings = {
   plugins: [{ package: import.meta.dirname, options: { command: prime } }],

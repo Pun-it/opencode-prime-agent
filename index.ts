@@ -114,8 +114,9 @@ export default {
       let saved = await load(sessionID)
       const ids = new Set(messages.map((message: any) => message.id))
       const undone = saved?.marks.findIndex((mark) => !ids.has(mark.id)) ?? -1
+      const gone = saved && !existsSync(sessionFile(saved.primeID))
       // After an undo or a move, the Prime session no longer matches this one. It continues in a corrected copy.
-      if (saved && (undone >= 0 || saved.directory !== directory)) {
+      if (saved && (gone || undone >= 0 || saved.directory !== directory)) {
         leave(sessionID)
         saved = undone === 0 ? undefined : await fork(saved, directory, undone > 0 ? undone : undefined)
         await (saved ? save(sessionID, saved) : forget(sessionID))
@@ -237,8 +238,9 @@ export default {
     reconnect().catch((error) => console.error("Prime Agent plugin could not reconnect:", error.message))
 
     // Without --resume, each connection leaves an idle Prime session behind.
+    // Prime refuses an ID when its folder has a different spelling, such as a link. It accepts the file.
     function open(directory: string, primeID: string | undefined, onUpdate: (update: any) => void) {
-      const resume = primeID ? ["--resume", primeID] : []
+      const resume = primeID ? ["--resume", sessionFile(primeID)] : []
       return connect(command, ["--mode", "acp", "--cwd", directory, ...resume], directory, onUpdate)
     }
 
@@ -333,11 +335,7 @@ export default {
       }
       signal.addEventListener("abort", cancel, { once: true })
       try {
-        await acp.call("initialize", { protocolVersion: 1, clientCapabilities: {} }).catch(async (error: Error) => {
-          if (!error.message.includes("No session found")) throw error
-          await forget(sessionID)
-          throw new Error("Prime Agent no longer has this session. Send the message again to continue in a new one.")
-        })
+        await acp.call("initialize", { protocolVersion: 1, clientCapabilities: {} })
         const opened = await acp.call("session/new", { cwd: directory, mcpServers: [] })
         if (!saved) {
           saved = { primeID: opened.sessionId, directory, marks: [], cost: 0 }
