@@ -1,6 +1,6 @@
 // Runs the real opencode and the real Prime Agent in a temporary home, with a fake key and a fake model server.
 import assert from "node:assert/strict"
-import { execFileSync, spawn } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { homedir, tmpdir } from "node:os"
@@ -30,7 +30,9 @@ const probe = createServer()
 const port = await listen(probe)
 await new Promise((resolve) => probe.close(resolve))
 
-const home = mkdtempSync(join(tmpdir(), "prime-smoke-"))
+// Short path: macOS limits a socket path to 104 characters. Own folder: Prime needs a private one.
+const home = mkdtempSync(join(windows ? tmpdir() : "/tmp", "prime-smoke-"))
+const socket = windows ? `\\\\.\\pipe\\prime-smoke-${process.pid}` : join(home, "daemon.sock")
 const agent = join(home, "agent")
 const project = join(home, "project")
 const config = join(home, "config", "opencode")
@@ -41,7 +43,10 @@ const baseUrl = `http://127.0.0.1:${modelPort}/v1`
 writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { "opencode-go": { baseUrl } } }))
 
 const env = {
-  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/API_KEY|TOKEN|SECRET|OAUTH/i.test(name))),
+  // Real settings and keys of the person who runs this must not reach the test.
+  ...Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !/^(OPENCODE|PRIME)|KEY|TOKEN|SECRET|PASSWORD|AUTH|CRED/i.test(name)),
+  ),
   HOME: home,
   USERPROFILE: home,
   OPENCODE_TEST_HOME: home,
@@ -52,7 +57,9 @@ const env = {
   OPENCODE_PASSWORD: "smoke",
   OPENCODE_DISABLE_AUTOUPDATE: "1",
   PRIME_AGENT_CODING_AGENT_DIR: agent,
-  PRIME_AGENT_DAEMON_SOCKET: windows ? `\\\\.\\pipe\\prime-smoke-${process.pid}` : `/tmp/prime-smoke-${process.pid}.sock`,
+  PRIME_AGENT_DAEMON_SOCKET: socket,
+  // Otherwise Prime downloads a Python in the background while the test deletes the folder. No step here needs it.
+  PRIME_AGENT_KERNEL_PYTHON: join(home, "no-python"),
   PRIME_AGENT_TELEMETRY: "0",
   DO_NOT_TRACK: "1",
 }
@@ -64,6 +71,7 @@ const server = spawn(opencode, ["serve", "--port", String(port), "--hostname", "
 })
 let log = ""
 for (const stream of [server.stdout, server.stderr]) stream.on("data", (chunk) => (log += chunk))
+server.on("error", (error) => (log += error.message))
 
 const place = `?${new URLSearchParams({ "location[directory]": project })}`
 const api = async (method, path, body) => {
@@ -104,9 +112,13 @@ try {
   })
   const say = async (text, reply) => {
     await api("POST", `/api/session/${session.id}/prompt`, { text })
-    await until(`the reply "${reply}"`, async () =>
-      JSON.stringify(await api("GET", `/api/session/${session.id}/message?limit=100`)).includes(reply),
-    )
+    let seen = ""
+    await until(`the reply "${reply}"`, async () => {
+      seen = JSON.stringify(await api("GET", `/api/session/${session.id}/message?limit=100`))
+      return seen.includes(reply)
+    }).catch((error) => {
+      throw new Error(`${error.message}\nMessages: ${seen}\nModel calls: ${JSON.stringify(calls)}`)
+    })
   }
   await say("first", "turns=2")
   await say("second", "turns=3")
@@ -120,11 +132,9 @@ try {
   console.error(error)
   process.exitCode = 1
 } finally {
-  if (windows) execFileSync("taskkill", ["/F", "/T", "/PID", String(server.pid)], { stdio: "ignore" })
+  if (windows) spawnSync("taskkill", ["/F", "/T", "/PID", String(server.pid)], { stdio: "ignore" })
   else server.kill()
-  try {
-    execFileSync(prime, ["shutdown", "--force"], { env, stdio: "ignore" })
-  } catch {}
+  spawnSync(prime, ["shutdown", "--force"], { env, stdio: "ignore" })
   model.close()
   model.closeAllConnections()
   await sleep(1000)

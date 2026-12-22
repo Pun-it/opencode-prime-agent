@@ -78,7 +78,7 @@ Prime Agent does not ask before it edits a file or runs a command. It is not a s
 - The cost in opencode shows zero. Prime Agent tracks its own cost.
 - The plugin uses experimental opencode APIs. Run a short session after each opencode or Prime Agent update.
 
-Tested with opencode 2.6.6 and Prime Agent 0.10.10 on Windows 11.
+Tested with opencode 2.6.6 and Prime Agent 0.10.10 on Windows 11. For each change, GitHub Actions also runs the smoke test on Windows, macOS, and Linux with the newest versions.
 
 ## Development
 
