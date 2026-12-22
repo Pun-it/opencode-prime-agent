@@ -1,7 +1,7 @@
 // Runs the real opencode and the real Prime Agent in a temporary home, with a fake key and a fake model server.
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
@@ -19,28 +19,36 @@ const model = createServer(async (request, response) => {
   for await (const chunk of request) body += chunk
   const { model, messages = [] } = JSON.parse(body || "{}")
   const turns = messages.filter((message) => message.role === "user").length
-  calls.push({ key: request.headers.authorization, session: request.headers["x-opencode-session"], model })
+  calls.push({ key: request.headers.authorization, model, turns })
+  const usage = { prompt_tokens: 100, completion_tokens: 0, total_tokens: 100 }
   const chunk = (delta, finish_reason = null) =>
-    `data: ${JSON.stringify({ id: "1", object: "chat.completion.chunk", created: 1, model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`
+    `data: ${JSON.stringify({ id: "1", object: "chat.completion.chunk", created: 1, model, choices: [{ index: 0, delta, finish_reason }], usage })}\n\n`
   response.writeHead(200, { "content-type": "text/event-stream" })
-  response.end(chunk({ role: "assistant", content: `turns=${turns}` }) + chunk({}, "stop") + "data: [DONE]\n\n")
+  response.end(chunk({ role: "assistant", content: `turns=${turns} model=${model}` }) + chunk({}, "stop") + "data: [DONE]\n\n")
 })
 const modelPort = await listen(model)
 const probe = createServer()
 const port = await listen(probe)
 await new Promise((resolve) => probe.close(resolve))
 
-// Short path: macOS limits a socket path to 104 characters. Own folder: Prime needs a private one.
+// Short path: macOS limits a socket path to 104 characters.
 const home = mkdtempSync(join(windows ? tmpdir() : "/tmp", "prime-smoke-"))
-const socket = windows ? `\\\\.\\pipe\\prime-smoke-${process.pid}` : join(home, "daemon.sock")
-const agent = join(home, "agent")
 const project = join(home, "project")
 const config = join(home, "config", "opencode")
-for (const folder of [agent, project, config]) mkdirSync(folder, { recursive: true })
-const plugins = [{ package: import.meta.dirname, options: { command: prime } }]
-writeFileSync(join(config, "opencode.json"), JSON.stringify({ plugins }))
-const baseUrl = `http://127.0.0.1:${modelPort}/v1`
-writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { "opencode-go": { baseUrl } } }))
+for (const folder of [project, config]) mkdirSync(folder, { recursive: true })
+const cost = [{ input: 1000, output: 0, cache: { read: 0, write: 0 } }]
+const settings = {
+  plugins: [{ package: import.meta.dirname, options: { command: prime } }],
+  providers: {
+    fake: {
+      name: "Fake",
+      package: "@opencode/ai/providers/openai-compatible",
+      settings: { baseURL: `http://127.0.0.1:${modelPort}/v1` },
+      models: { one: { name: "One", cost }, two: { name: "Two", modelID: "real-two", cost } },
+    },
+  },
+}
+writeFileSync(join(config, "opencode.json"), JSON.stringify(settings))
 
 const env = {
   // Real settings and keys of the person who runs this must not reach the test.
@@ -56,13 +64,13 @@ const env = {
   XDG_CACHE_HOME: join(home, "cache"),
   OPENCODE_PASSWORD: "smoke",
   OPENCODE_DISABLE_AUTOUPDATE: "1",
-  PRIME_AGENT_CODING_AGENT_DIR: agent,
-  PRIME_AGENT_DAEMON_SOCKET: socket,
   // Otherwise Prime downloads a Python in the background while the test deletes the folder. No step here needs it.
   PRIME_AGENT_KERNEL_PYTHON: join(home, "no-python"),
-  PRIME_AGENT_TELEMETRY: "0",
   DO_NOT_TRACK: "1",
 }
+Object.assign(process.env, { HOME: home, USERPROFILE: home })
+const { ENV } = await import("./index.ts")
+const shutdown = () => spawnSync(prime, ["shutdown", "--force"], { env: { ...env, ...ENV }, stdio: "ignore" })
 const server = spawn(opencode, ["serve", "--port", String(port), "--hostname", "127.0.0.1"], {
   cwd: project,
   env,
@@ -96,37 +104,56 @@ const until = async (what, check) => {
 
 try {
   await until("opencode starts", () => api("GET", "/api/info"))
-  await until("opencode knows Go", async () =>
-    (await api("GET", `/api/integration${place}`)).some((item) => item.id === "opencode-go"),
+  await until("the provider loads", async () =>
+    (await api("GET", `/api/integration${place}`)).some((item) => item.id === "fake"),
   )
-  await api("POST", `/api/integration/opencode-go/connect/key${place}`, { key: "fake-key" })
+  await api("POST", `/api/integration/fake/connect/key${place}`, { key: "fake-key" })
+  await until("the Prime agent loads", async () =>
+    (await api("GET", `/api/agent${place}`)).some((agent) => agent.id === "prime"),
+  )
   const models = await until("the model list fills", async () => {
-    const list = (await api("GET", `/api/model${place}`)).filter((item) => item.providerID === "prime-agent")
-    return list.length > 1 && list
+    const list = (await api("GET", `/api/model${place}`)).filter((item) => item.providerID === "fake")
+    return list.length > 0 && list
   })
-  assert.ok(!models.some((item) => item.id.startsWith('["opencode",')), "Zen models must stay hidden")
+  assert.deepEqual(models.map((item) => item.id).sort(), ["one", "two"])
 
   const session = await api("POST", "/api/session", {
-    model: { providerID: "prime-agent", id: "default" },
+    agent: "prime",
+    model: { providerID: "fake", id: "one" },
     location: { directory: project },
   })
+  const messages = () => api("GET", `/api/session/${session.id}/message?limit=100`)
   const say = async (text, reply) => {
-    await api("POST", `/api/session/${session.id}/prompt`, { text })
-    let seen = ""
+    const { id } = await api("POST", `/api/session/${session.id}/prompt`, { text })
+    let seen = []
     await until(`the reply "${reply}"`, async () => {
-      seen = JSON.stringify(await api("GET", `/api/session/${session.id}/message?limit=100`))
-      return seen.includes(reply)
+      seen = await messages()
+      const after = seen.slice(0, seen.findIndex((item) => item.id === id))
+      return after.some((item) => item.type === "idle") && JSON.stringify(after).includes(reply)
     }).catch((error) => {
-      throw new Error(`${error.message}\nMessages: ${seen}\nModel calls: ${JSON.stringify(calls)}`)
+      throw new Error(`${error.message}\nMessages: ${JSON.stringify(seen)}\nModel calls: ${JSON.stringify(calls)}`)
     })
+    return id
   }
-  await say("first", "turns=2")
-  await say("second", "turns=3")
-  for (const call of calls) {
-    assert.equal(call.key, "Bearer fake-key")
-    assert.ok(call.session, "Go needs a session header")
-  }
-  console.log(`Passed with ${models.length - 1} Go models, default ${calls[0].model}.`)
+  // Prime adds one message of its own.
+  await say("first", "turns=2 model=one")
+  const undone = await say("second", "turns=3 model=one")
+  await api("POST", `/api/session/${session.id}/revert/stage`, { messageID: undone })
+  await api("POST", `/api/session/${session.id}/model`, { model: { providerID: "fake", id: "two" } })
+  await say("third", "turns=3 model=real-two")
+  assert.ok(calls.length >= 3)
+  for (const call of calls) assert.equal(call.key, "Bearer fake-key")
+  const replies = (await messages()).filter((item) => item.type === "assistant")
+  assert.deepEqual(replies.map((item) => Number(item.cost.toFixed(4))), [0.1, 0.1])
+
+  // Prime locks some of its files until it stops.
+  shutdown()
+  await sleep(1000)
+  const folder = ENV.PRIME_AGENT_CODING_AGENT_DIR
+  for (const item of readdirSync(folder, { recursive: true, withFileTypes: true }))
+    if (item.isFile())
+      assert.ok(!readFileSync(join(item.parentPath, item.name)).includes("fake-key"), `${item.name} holds the key`)
+  console.log(`Passed with ${calls.length} model calls.`)
 } catch (error) {
   console.error(log.slice(-3000))
   console.error(error)
@@ -134,7 +161,7 @@ try {
 } finally {
   if (windows) spawnSync("taskkill", ["/F", "/T", "/PID", String(server.pid)], { stdio: "ignore" })
   else server.kill()
-  spawnSync(prime, ["shutdown", "--force"], { env, stdio: "ignore" })
+  shutdown()
   model.close()
   model.closeAllConnections()
   await sleep(1000)

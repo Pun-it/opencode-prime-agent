@@ -4,6 +4,9 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # New versions of opencode and Prime Agent can break the plugin without a change here.
+  schedule:
+    - cron: "17 6 * * 1"
 permissions:
   contents: read
 jobs:

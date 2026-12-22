@@ -1,87 +1,105 @@
 import { execFile, spawn } from "node:child_process"
-import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs"
+import { createHash, randomBytes, randomUUID } from "node:crypto"
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
+import { createServer, type Server } from "node:http"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
+import { Readable } from "node:stream"
+import { json } from "node:stream/consumers"
+import { pipeline } from "node:stream/promises"
 import { setTimeout as sleep } from "node:timers/promises"
 import { promisify } from "node:util"
 
-const ID = "prime-agent"
-const PACKAGE = "aisdk:opencode-prime-agent"
-const KIND = "x-prime-kind"
-const AGENT = "x-prime-agent"
+const AGENT = "prime"
+const TWIN = "prime:"
+const PACKAGE = "opencode-prime-agent"
 const META = "ai.primeintellect.prime-agent"
-const GO = "opencode-go"
-const GO_DEFAULT = JSON.stringify([GO, "kimi-k3"])
-// This key also opens opencode Zen, which bills per use. Empty, not absent: it must hide a key that the daemon holds.
-const ENV = { ...process.env, OPENCODE_API_KEY: "" }
+// opencode has no field for a cost that a plugin reports. One "cache write" token stands for this many dollars.
+const DOLLARS = 0.0001
+const COMMAND = /^(goal|autonomous|refine|compact)\b/
+
+// Its own folder and daemon, so the user's own Prime Agent login, settings, and sessions stay untouched.
+const HOME = join(homedir(), ".local", "share", PACKAGE)
+const NAME = `${PACKAGE}-${createHash("sha256").update(HOME).digest("hex").slice(0, 12)}`
+export const ENV = {
+  // With a key from the environment, Prime could use a provider that the user did not select.
+  ...Object.fromEntries(Object.entries(process.env).map(([name, value]) => [name, /_API_KEY$/i.test(name) ? "" : value])),
+  PRIME_AGENT_CODING_AGENT_DIR: HOME,
+  PRIME_AGENT_DAEMON_SOCKET: process.platform === "win32" ? `\\\\.\\pipe\\${NAME}` : join(HOME, "daemon.sock"),
+  PRIME_AGENT_TELEMETRY: "0",
+}
 
 type Run = { stop(): void; steer?(text: string, id: string): Promise<boolean> }
-type Saved = { primeID: string; directory: string; model?: string; delivered?: string }
-type Choice = { value: string; name: string }
+type Mark = { id: string; at: number }
+type Saved = {
+  primeID: string
+  directory: string
+  marks: Mark[]
+  cost: number
+  // What Prime does now, and the opencode process that shows it.
+  state?: "running" | "waiting"
+  owner?: number
+}
+type Api = { name: string; path: string; url?: string }
+type Idle = { acp: ReturnType<typeof connect>; updates: any[]; primeID: string; at: number; notify?: () => void }
+
+// opencode loads the plugin once for each project folder. All of them share one gateway and one Prime daemon.
+const hosts = new Set<any>()
+let gateway: ReturnType<typeof openGateway> | undefined
 
 export default {
-  id: "opencode-prime-agent",
+  id: PACKAGE,
   async setup(ctx: any) {
     const command: string = ctx.options?.command ?? findPrime()
     const running = new Map<string, Run>()
     const settled = new Map<string, Promise<unknown>>()
-    const newest = new Map<string, string>()
-    const load = (sessionID: string) => ctx.storage.get(`session:${sessionID}`) as Promise<Saved | undefined>
-    const save = (sessionID: string, value: Saved) => ctx.storage.set(`session:${sessionID}`, value)
-    const forget = (sessionID: string) => ctx.storage.remove(`session:${sessionID}`)
-    let choices = ((await ctx.storage.get("models")) ?? []) as Choice[]
-    let offered: Choice[] = []
+    const idle = new Map<string, Idle>()
+    const newest = new Map<string, { id: string; wake: boolean }>()
+    const chosen = new Map<string, { providerID: string; id: string; variant?: string }>()
+    hosts.add(ctx)
+    let closing = false
+    const load = (sessionID: string) => ctx.storage.get(`chat:${sessionID}`) as Promise<Saved | undefined>
+    const save = (sessionID: string, value: Saved) => ctx.storage.set(`chat:${sessionID}`, value)
+    const claim = async (sessionID: string, state: Saved["state"]) => {
+      const saved = await load(sessionID)
+      if (saved) await save(sessionID, { ...saved, state, owner: process.pid })
+    }
+    const mark = async (sessionID: string, mark: Mark) => {
+      const saved = await load(sessionID)
+      if (saved) await save(sessionID, { ...saved, marks: [...saved.marks, mark] })
+    }
+    const forget = (sessionID: string) => ctx.storage.remove(`chat:${sessionID}`)
 
-    await ctx.provider.transform((editor: any) => {
-      const go = editor.get(GO)?.models
-      offered = choices.flatMap((choice) => {
-        const [provider, id] = JSON.parse(choice.value)
-        if (provider !== GO || !go?.size) return [choice]
-        // Prime still lists Go models that opencode has retired.
-        return go.has(id) ? [{ ...choice, name: go.get(id).name }] : []
-      })
-      editor.add({
-        info: { id: ID, name: "Prime Agent", activation: "enabled", package: PACKAGE },
-        models: [{ value: "default", name: "Prime Agent" }, ...offered].map(toModel),
-      })
+    await ctx.agent.transform((editor: any) =>
+      editor.update(AGENT, (agent: any) => {
+        agent.name = "Prime"
+        agent.description = "Prime Agent works on long goals. It edits files and runs commands without a question."
+        agent.mode = "primary"
+      }),
+    )
+    // opencode can switch a request only to a model of the same provider, so each model gets a hidden twin.
+    await ctx.model.transform((editor: any) => {
+      for (const model of editor.list())
+        editor.update(model.providerID, TWIN + model.id, (twin: any) => Object.assign(twin, toTwin(model)))
     })
-    await ctx.aisdk.hook(
-      "sdk",
-      (event: any) => {
-        event.sdk = { languageModel }
-      },
-      { providerID: ID },
-    )
-    await ctx.session.hook(
-      "model.request",
-      (event: any) => {
-        event.headers[KIND] = event.kind
-        event.headers[AGENT] = event.agent
-      },
-      { providerID: ID },
-    )
+    await ctx.session.hook("experimental.model.resolve", (event: any) => {
+      if (event.agent !== AGENT || event.kind !== "primary") return
+      chosen.set(event.sessionID, event.model)
+      event.model = { providerID: event.model.providerID, id: TWIN + event.model.id }
+    })
+    await ctx.aisdk.hook("sdk", (event: any) => {
+      if (event.package === PACKAGE) event.sdk = { languageModel }
+    })
     // A replayed turn would repeat side effects, and Prime already retries its own model calls.
-    await ctx.session.hook("retry", (event: any) => void (event.decision = { retry: false }), { providerID: ID })
-    await ctx.session.hook(
-      "title",
-      (event: any) => {
-        const text = textOf(event.messages.find((message: any) => message.role === "user")?.content)
-        event.result = /<(?:message|conversation)>\s*([^\n]{1,60})/.exec(text)?.[1] ?? "Prime Agent"
-      },
-      { providerID: ID },
-    )
-    await ctx.session.hook(
-      "compaction",
-      async (event: any) => {
-        event.result = { summary: "Prime Agent keeps the full context of this session." }
-        // The summary replaces the delivered message, which must not look like an undo to the context hook.
-        const saved = await load(event.sessionID)
-        if (saved) await save(event.sessionID, { ...saved, delivered: "" })
-      },
-      { providerID: ID },
-    )
+    await ctx.session.hook("retry", (event: any) => {
+      if (event.agent === AGENT) event.decision = { retry: false }
+    })
+    await ctx.session.hook("compaction", async (event: any) => {
+      // The summary replaces the marked messages, which must not look like an undo to the context hook.
+      const saved = await load(event.sessionID)
+      if (saved) await save(event.sessionID, { ...saved, marks: [] })
+    })
     // opencode holds a steer until the next model step, but a whole Prime run is one step.
     await ctx.session.hook("prompt", async (event: any) => {
       const run = running.get(event.sessionID)
@@ -89,90 +107,181 @@ export default {
       if (!run?.steer || event.delivery !== "steer" || files?.length || agents?.length || skills?.length) return
       if (await run.steer(text, event.messageID)) event.metadata = { ...event.metadata, primeSteered: true }
     })
-    await ctx.session.hook(
-      "context",
-      async (event: any) => {
-        const saved = await load(event.sessionID)
-        let seen = saved ? event.messages.findIndex((message: any) => message.id === saved.delivered) : -1
-        const { directory } = (await ctx.session.get({ sessionID: event.sessionID })).location
-        // After an undo or a move, the Prime session no longer matches this one. A new one gets the history again.
-        if (saved && (saved.directory !== directory || (saved.delivered && seen < 0))) {
-          await forget(event.sessionID)
-          seen = -1
-        }
-        const user = event.messages.findLast((message: any) => message.role === "user" && message.id)
-        if (user) newest.set(event.sessionID, user.id)
-        event.messages = event.messages.slice(seen + 1).filter((message: any) => !message.metadata?.primeSteered)
-      },
-      { providerID: ID },
-    )
+    await ctx.session.hook("context", async (event: any) => {
+      if (event.agent !== AGENT) return
+      const { sessionID, messages } = event
+      const { directory } = (await ctx.session.get({ sessionID })).location
+      let saved = await load(sessionID)
+      const ids = new Set(messages.map((message: any) => message.id))
+      const undone = saved?.marks.findIndex((mark) => !ids.has(mark.id)) ?? -1
+      // After an undo or a move, the Prime session no longer matches this one. It continues in a corrected copy.
+      if (saved && (undone >= 0 || saved.directory !== directory)) {
+        leave(sessionID)
+        saved = undone === 0 ? undefined : await fork(saved, directory, undone > 0 ? undone : undefined)
+        await (saved ? save(sessionID, saved) : forget(sessionID))
+      }
+      const seen = messages.findIndex((message: any) => message.id === saved?.marks.at(-1)?.id)
+      const user = messages.findLast((message: any) => message.role === "user" && message.id)
+      if (user) newest.set(sessionID, { id: user.id, wake: Boolean(user.metadata?.primeWake) })
+      event.messages = messages.slice(seen + 1).filter((message: any) => !message.metadata?.primeSteered)
+    })
     await ctx.command.transform((editor: any) =>
       editor.add({
         name: "prime",
-        description: "Run a Prime Agent command: goal <objective>, autonomous on, refine, heartbeat",
+        description: "Switch to the Prime agent. Optional: a task, goal <objective>, autonomous on, or refine",
         execute: async ({ sessionID, prompt, delivery }: any) => {
-          const session = await ctx.session.get({ sessionID })
-          const current = JSON.stringify([session.model?.providerID, session.model?.id])
-          const id = offered.some((choice) => choice.value === current) ? current : "default"
-          if (session.model?.providerID !== ID)
-            await ctx.session.switchModel({ sessionID, model: { providerID: ID, id } })
-          await ctx.session.prompt({ sessionID, ...prompt, text: `/${prompt.text.trim()}`, delivery })
+          const text = prompt.text.trim()
+          await ctx.session.switchAgent({ sessionID, agent: AGENT })
+          if (text) await ctx.session.prompt({ sessionID, ...prompt, text: COMMAND.test(text) ? `/${text}` : text, delivery })
         },
       }),
     )
 
-
-    // Does what /login in Prime does, with the Go key that opencode already has.
-    const shareLogin = async (tries = 10): Promise<boolean> => {
-      const connection = await ctx.integration.connection.active(GO)
-      const login = connection?.type === "credential" && (await ctx.integration.connection.resolve(connection))
-      if (!login || login.type !== "key") return false
-      try {
-        if (writeLogin(login.key, await ctx.storage.get("goKey"))) await ctx.storage.set("goKey", hash(login.key))
-      } catch (error: any) {
-        // Prime or a virus scanner can hold the file for a few milliseconds.
-        if (!["EEXIST", "EPERM", "EACCES", "EBUSY"].includes(error.code) || tries === 0) throw error
-        return sleep(20).then(() => shareLogin(tries - 1))
+    // Prime gets only the models that the user selected in a Prime chat, so a subagent cannot select an expensive one.
+    const publish = async (id?: string) => {
+      const used = new Set(((await ctx.storage.get("models")) ?? []) as string[])
+      if (id && !used.has(id)) await ctx.storage.set("models", [...used.add(id)])
+      const { url, token } = await (gateway ??= startGateway().catch((error) => {
+        gateway = undefined
+        throw error
+      }))
+      const providers: Record<string, any> = {}
+      for (const id of used) {
+        const { model, api } = await findModel(id)
+        if (!model || !api) continue
+        providers[model.providerID] ??= { baseUrl: url, apiKey: token, api: api.name, models: [] }
+        providers[model.providerID].models.push(toPrimeModel(model, api, `${url}/${encodeURIComponent(id)}`))
       }
-      return true
+      writeChanged(join(HOME, "models.json"), JSON.stringify({ providers }, null, 2))
+      // Prime must not move to a different model by itself, because that model can cost more.
+      const settings = join(HOME, "settings.json")
+      if (!existsSync(settings)) writeChanged(settings, JSON.stringify({ retry: { failover: { enabled: false } } }, null, 2))
     }
-    let ready = Promise.resolve()
-    const sync = () =>
-      (ready = ready
-        .then(async () => {
-          const go = await shareLogin()
-          if (choices.length === 0 || (go && !choices.some(isGo))) await rememberModels(await listModels(command))
-        })
-        .catch((error) => console.error("Prime Agent plugin could not share the opencode Go login:", error.message)))
-    void sync()
 
     // opencode closes the stream only at its next chunk, so a stop during a silent tool must come from the event.
     const watch = async () => {
-      const types = ["session.execution.interrupted", "credential.updated", "credential.switched"]
-      for await (const event of ctx.event.subscribe({ types }))
-        if (event.type === "session.execution.interrupted") running.get(event.data.sessionID)?.stop()
-        else void sync()
+      for await (const event of ctx.event.subscribe({ types: ["session.execution.interrupted"] }))
+        running.get(event.data.sessionID)?.stop()
     }
     watch().catch((error) => console.error("Prime Agent plugin stopped listening for events:", error))
 
-    async function run(modelID: string, options: any, emit: (part: any) => void, entry: Run, signal: AbortSignal) {
+    const ask = async (...args: string[]) =>
+      JSON.parse(
+        (await promisify(execFile)(command, [...args, "--json"], { env: ENV, windowsHide: true, timeout: 10_000 })).stdout,
+      )
+    // Prime can start work by itself, from a schedule or a background command. An open connection shows it in the chat.
+    const listen = async (sessionID: string, primeID: string, acp: Idle["acp"]) => {
+      idle.set(sessionID, { acp, updates: [], primeID, at: 0 })
+      const [{ jobs }, { sessions }] = await Promise.all([ask("schedule", "list", primeID), ask("list")])
+      if (jobs.some((job: any) => job.status === "active")) return true
+      if (sessions.some((item: any) => item.sessionId === primeID && item.hasBackgroundWakeWork)) return true
+      return false
+    }
+    const wake = async (sessionID: string, text: string, metadata: object) => {
+      const { agent } = await ctx.session.get({ sessionID })
+      // Without the Prime agent, a different model would answer this message.
+      await ctx.session.synthetic({ sessionID, text, description: text, metadata, resume: agent === AGENT })
+    }
+    const hear = (sessionID: string, update: any) => {
+      const waiting = idle.get(sessionID)
+      if (!waiting) return
+      waiting.updates.push(update)
+      if (waiting.notify) return waiting.notify()
+      if (!["agent_message_chunk", "agent_thought_chunk", "tool_call"].includes(update.sessionUpdate)) return
+      waiting.notify = () => {}
+      waiting.at = sizeOf(waiting.primeID)
+      wake(sessionID, "Prime Agent started work by itself.", { primeWake: true }).catch((error) =>
+        console.error("Prime Agent plugin could not show its work:", error.message),
+      )
+    }
+    const disconnect = (sessionID: string, acp?: Idle["acp"]) => {
+      idle.delete(sessionID)
+      acp?.close()
+    }
+    const leave = (sessionID: string) => disconnect(sessionID, idle.get(sessionID)?.acp)
+    const reconnect = async () => {
+      await publish()
+      const chats: any[] = []
+      for (let page: any = {}; page; page = page.next && { after: page.next }) {
+        page = await ctx.storage.scan({ prefix: "chat:", after: page.after })
+        chats.push(...page.entries)
+      }
+      const mine = chats.filter(
+        ({ value }: any) =>
+          value.state && value.directory === ctx.location.directory && (value.owner === process.pid || !isAlive(value.owner)),
+      )
+      if (mine.length === 0) return
+      // The opencode background service continues its own interrupted chats first.
+      await sleep(5000, undefined, { ref: false })
+      for (const { key } of mine) {
+        const sessionID = key.slice("chat:".length)
+        const saved = await load(sessionID)
+        if (closing || !saved || running.has(sessionID) || idle.has(sessionID)) continue
+        if (saved.state === "running")
+          await wake(sessionID, "opencode stopped during your work. Continue, and do not repeat the finished steps.", {})
+        if (saved.state !== "waiting") continue
+        const acp = open(saved.directory, saved.primeID, (update) => hear(sessionID, update))
+        const connect = async () => {
+          await acp.call("initialize", { protocolVersion: 1, clientCapabilities: {} })
+          await acp.call("session/new", { cwd: saved.directory, mcpServers: [] })
+          return listen(sessionID, saved.primeID, acp)
+        }
+        const kept = await connect().catch((error) => {
+          console.error("Prime Agent plugin could not reconnect a chat:", error.message)
+          return false
+        })
+        await claim(sessionID, kept ? "waiting" : undefined)
+        if (!kept) disconnect(sessionID, acp)
+      }
+    }
+    reconnect().catch((error) => console.error("Prime Agent plugin could not reconnect:", error.message))
+
+    // Without --resume, each connection leaves an idle Prime session behind.
+    function open(directory: string, primeID: string | undefined, onUpdate: (update: any) => void) {
+      const resume = primeID ? ["--resume", primeID] : []
+      return connect(command, ["--mode", "acp", "--cwd", directory, ...resume], directory, onUpdate)
+    }
+
+    async function run(options: any, emit: (part: any) => void, entry: Run, signal: AbortSignal) {
       signal.throwIfAborted()
       const sessionID: string = options.headers["x-opencode-session-id"]
-      const last = options.prompt.findLastIndex((message: any) => message.role !== "user" && message.role !== "system")
-      const fresh = options.prompt.slice(last + 1).filter((message: any) => message.role === "user")
-      const finish = (reason = "stop", used?: number) =>
+      const convert = makeConverter(emit)
+      const finish = async (reason = "stop") => {
+        convert.end()
+        const { used, cost } = convert.usage()
+        const saved = await load(sessionID)
+        const spent = saved ? Math.max(0, Math.round((cost - saved.cost) / DOLLARS)) : 0
+        if (saved && spent) await save(sessionID, { ...saved, cost: saved.cost + spent * DOLLARS })
+        const total = Math.max(used, spent)
         emit({
           type: "finish",
           finishReason: { unified: reason, raw: reason },
-          usage: { inputTokens: { total: used }, outputTokens: { total: used === undefined ? undefined : 0 } },
+          usage: {
+            inputTokens: { total, noCache: total - spent, cacheRead: 0, cacheWrite: spent },
+            outputTokens: { total: 0 },
+          },
         })
+      }
+
+      const latest = newest.get(sessionID)
+      const waiting = idle.get(sessionID)
+      if (latest?.wake) {
+        if (waiting) {
+          await mark(sessionID, { id: latest.id, at: waiting.at })
+          await follow(waiting, convert, entry, signal)
+        } else convert.note("The work of Prime Agent ended before opencode could show it.")
+        return finish()
+      }
+      const last = options.prompt.findLastIndex((message: any) => message.role !== "user" && message.role !== "system")
+      const fresh = options.prompt.slice(last + 1).filter((message: any) => message.role === "user")
       if (fresh.length === 0) {
-        const convert = makeConverter(emit)
         convert.note("Prime Agent received this message during its last run.")
-        convert.end()
         return finish()
       }
 
+      const { providerID, id: modelID, variant } = chosen.get(sessionID)!
+      const id = `${providerID}/${modelID}`
+      await target(id)
       const directory: string = (await ctx.session.get({ sessionID })).location.directory
       const dismiss = async () => {
         for (const { id } of await ctx.permission.list({ sessionID }))
@@ -185,7 +294,7 @@ export default {
         await ctx.permission
           .assert({
             sessionID,
-            agent: options.headers[AGENT],
+            agent: AGENT,
             action,
             resources: ["*"],
             save: ["*"],
@@ -200,19 +309,20 @@ export default {
       signal.removeEventListener("abort", dismiss)
       signal.throwIfAborted()
 
-      await sync()
-      const convert = makeConverter(emit)
-      const delivered = newest.get(sessionID)
+      await publish(id)
+      leave(sessionID)
       let saved = await load(sessionID)
       signal.throwIfAborted()
       let live = false
-      let admitted = false
-      // Without --resume, each connection leaves an idle Prime session behind.
-      const resume = saved ? ["--resume", saved.primeID] : []
-      const acp = connect(command, ["--mode", "acp", "--cwd", directory, ...resume], directory, (update) => {
-        if (!live) return
-        if (!admitted) void save(sessionID, { ...saved!, delivered })
-        admitted = true
+      let at: number | undefined
+      let marking: Promise<void> | undefined
+      let kept = false
+      const acp = open(directory, saved?.primeID, (update) => {
+        if (!live) return hear(sessionID, update)
+        if (at !== undefined && latest) {
+          marking = mark(sessionID, { id: latest.id, at })
+          at = undefined
+        }
         convert.update(update)
       })
       const cancel = () => {
@@ -229,16 +339,20 @@ export default {
           throw new Error("Prime Agent no longer has this session. Send the message again to continue in a new one.")
         })
         const opened = await acp.call("session/new", { cwd: directory, mcpServers: [] })
-        const picker = opened.configOptions?.find((option: any) => option.id === "model")
-        await rememberModels(picker?.options)
         if (!saved) {
-          saved = { primeID: opened.sessionId, directory, model: picker?.currentValue }
+          saved = { primeID: opened.sessionId, directory, marks: [], cost: 0 }
           await save(sessionID, saved)
         }
+        await claim(sessionID, "running")
         const { primeID } = saved
-        const wanted = modelID === "default" ? usable(saved.model) : modelID
-        if (wanted && wanted !== picker?.currentValue)
-          await acp.call("session/set_config_option", { sessionId: primeID, configId: "model", value: wanted })
+        const set = async (configId: string, value?: string) => {
+          const option = opened.configOptions?.find((option: any) => option.id === configId)
+          if (value && value !== option?.currentValue)
+            opened.configOptions = (await acp.call("session/set_config_option", { sessionId: primeID, configId, value }))
+              .configOptions
+        }
+        await set("model", JSON.stringify([providerID, modelID]))
+        await set("thought_level", effortOf(variant))
 
         // Prime only reads a slash command at the start of a prompt, so anything before it goes in its own turn.
         const isCommand = textOf(fresh.at(-1).content.slice(-1)).startsWith("/")
@@ -247,6 +361,7 @@ export default {
           .slice(0, isCommand ? -1 : last + 1)
           .filter((message: any) => message.role !== "user" || !textOf(message.content).startsWith("<system-update>"))
         const blocks = task.flatMap((message: any) => message.content.map(toBlock))
+        at = sizeOf(primeID)
         if (unseen.some((message: any) => message.role === "user")) {
           const history = { type: "text", text: transcript(unseen) }
           if (isCommand)
@@ -259,36 +374,73 @@ export default {
         signal.throwIfAborted()
         live = true
         const answer = acp.call("session/prompt", { sessionId: primeID, prompt: blocks })
-        entry.steer = (text, messageId) =>
-          acp
-            .call("_session/steering", { sessionId: primeID, prompt: [{ type: "text", text }], messageId })
-            .then((result) => result.outcome === "injected")
-            .catch(() => false)
+        entry.steer = steering(acp, primeID)
         const { stopReason } = await answer
+        await marking
         // opencode asks the model again after a reply without text, and some Prime commands have none.
         if (!convert.wrote()) convert.note("Prime Agent finished without a text reply.")
-        convert.end()
-        finish(stopReason === "max_tokens" ? "length" : "stop", convert.used())
+        await finish(stopReason === "max_tokens" ? "length" : "stop")
+        live = false
+        // The reply is complete, so a failure here must not mark it as failed.
+        kept =
+          !signal.aborted &&
+          (await listen(sessionID, primeID, acp).catch((error) => {
+            console.error("Prime Agent plugin could not read the schedules:", error.message)
+            return false
+          }))
       } finally {
         live = false
         entry.steer = undefined
         signal.removeEventListener("abort", cancel)
-        acp.close()
+        if (!kept) disconnect(sessionID, acp)
+        // A plugin reload stops the run too, and the next plugin instance continues it.
+        if (!closing) await claim(sessionID, kept ? "waiting" : undefined)
       }
     }
 
-    function languageModel(modelID: string) {
+    // A background command, such as a development server, can run without an end. It does not count as work here.
+    const isWorking = async (primeID: string) =>
+      (await ask("list")).sessions.some(
+        (item: any) => item.sessionId === primeID && (item.isSessionActive || item.hasRunningSubagents),
+      )
+
+    // Shows work that Prime started by itself. ACP does not mark its end, so the plugin asks after a quiet period.
+    async function follow(waiting: Idle, convert: any, entry: Run, signal: AbortSignal) {
+      const { primeID } = waiting
+      const cancel = () => waiting.acp.notify("session/cancel", { sessionId: primeID })
+      signal.addEventListener("abort", cancel, { once: true })
+      entry.steer = steering(waiting.acp, primeID)
+      try {
+        for (let quiet = 0; ; quiet++) {
+          for (const update of waiting.updates.splice(0)) {
+            convert.update(update)
+            quiet = 0
+          }
+          signal.throwIfAborted()
+          if (quiet >= 3 && !(await isWorking(primeID)) && waiting.updates.length === 0) return
+          await Promise.race([sleep(1000), new Promise<void>((resolve) => (waiting.notify = resolve))])
+        }
+      } finally {
+        entry.steer = undefined
+        // The last updates of a canceled turn must not start a new one.
+        if (signal.aborted) await sleep(2000)
+        waiting.updates = []
+        waiting.notify = undefined
+        signal.removeEventListener("abort", cancel)
+      }
+    }
+
+    // opencode can reuse this object for a different model, so a run reads the model of its chat.
+    function languageModel(modelId: string) {
       return {
         specificationVersion: "v3",
-        provider: ID,
-        modelId: modelID,
+        provider: PACKAGE,
+        modelId,
         supportedUrls: {},
         async doGenerate() {
           throw new Error("Prime Agent only supports streaming.")
         },
         async doStream(options: any) {
-          if (options.headers?.[KIND] !== "primary")
-            throw new Error("Prime Agent cannot answer this request. For a goal, use /prime goal <objective>.")
           const abort = new AbortController()
           const entry: Run = { stop: () => abort.abort() }
           const sessionID = options.headers["x-opencode-session-id"]
@@ -300,7 +452,7 @@ export default {
                 running.set(sessionID, entry)
                 const work = (settled.get(sessionID) ?? Promise.resolve())
                   .catch(() => {})
-                  .then(() => run(modelID, options, (part) => open && controller.enqueue(part), entry, abort.signal))
+                  .then(() => run(options, (part) => open && controller.enqueue(part), entry, abort.signal))
                   .finally(() => running.get(sessionID) === entry && running.delete(sessionID))
                 settled.set(sessionID, work)
                 work.then(
@@ -318,20 +470,16 @@ export default {
       }
     }
 
-    async function rememberModels(next: Choice[] = []) {
-      if (next.length === 0 || JSON.stringify(next) === JSON.stringify(choices)) return
-      choices = next.map(({ value, name }) => ({ value, name }))
-      await ctx.storage.set("models", choices)
-      await ctx.provider.reload()
+    return async () => {
+      closing = true
+      running.forEach((run) => run.stop())
+      ;[...idle.keys()].forEach(leave)
+      hosts.delete(ctx)
+      if (hosts.size > 0 || !gateway) return
+      const last = gateway
+      gateway = undefined
+      ;(await last).close()
     }
-
-    function usable(model?: string) {
-      if (!model || offered.some((choice) => choice.value === model)) return model
-      const go = isGo({ value: model }) ? offered.filter(isGo) : []
-      return (go.find((choice) => choice.value === GO_DEFAULT) ?? go[0])?.value
-    }
-
-    return () => running.forEach((run) => run.stop())
   },
 }
 
@@ -341,62 +489,218 @@ function findPrime() {
   return existsSync(installed) ? installed : "prime-agent"
 }
 
-const isGo = ({ value }: { value: string }) => JSON.parse(value)[0] === GO
-const hash = (text: string) => createHash("sha256").update(text).digest("hex")
-
-// Writes the way Prime does: a lock directory, then an atomic rename. A login that the user made in Prime stays.
-export function writeLogin(key: string, ours?: string) {
-  const folder = (process.env.PRIME_AGENT_CODING_AGENT_DIR || "~/.prime/agent").replace(/^~(?=[\\/]|$)/, () => homedir())
-  const file = join(folder, "auth.json")
-  mkdirSync(folder, { recursive: true, mode: 0o700 })
-  mkdirSync(`${file}.lock`)
-  try {
-    const logins = readLogins(file)
-    const old = logins[GO]
-    if (old && (old.key === key || hash(old.key ?? "") !== ours)) return false
-    const next = JSON.stringify({ ...logins, [GO]: { type: "api_key", key } }, null, 2)
-    writeFileSync(`${file}.tmp`, next, { mode: 0o600 })
-    renameSync(`${file}.tmp`, file)
-    return true
-  } finally {
-    rmSync(`${file}.tmp`, { force: true })
-    rmdirSync(`${file}.lock`)
-  }
+function apiOf(name: string): Api | undefined {
+  if (/openai-compatible$/.test(name)) return { name: "openai-completions", path: "chat/completions" }
+  if (/openai(-compatible)?\/responses$/.test(name))
+    return { name: "openai-responses", path: "responses", url: "https://api.openai.com/v1" }
+  if (/anthropic(-compatible)?$/.test(name))
+    return { name: "anthropic-messages", path: "messages", url: "https://api.anthropic.com/v1" }
 }
 
-function readLogins(file: string) {
-  const text = existsSync(file) ? readFileSync(file, "utf8") : ""
-  try {
-    return JSON.parse(text || "{}")
-  } catch {
-    // The original error can quote a part of a key.
-    throw new Error(`${file} is not valid JSON. Correct the file, or delete it and log in to Prime Agent again.`)
-  }
-}
-
-async function listModels(command: string): Promise<Choice[]> {
-  const { stdout } = await promisify(execFile)(command, ["model", "list"], { env: ENV, windowsHide: true })
-  const rows = stdout.split("\n").slice(1).map((line) => line.trim().split(/\s+/))
-  return rows
-    .filter((row) => row.length === 6)
-    .map(([provider, id]) => ({ value: JSON.stringify([provider, id]), name: `${id} (${provider})` }))
-}
-
-function toModel({ value, name }: Choice) {
+function toTwin(model: any) {
   return {
-    id: value,
-    modelID: value,
-    providerID: ID,
-    name,
-    capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
+    ...model,
+    id: TWIN + model.id,
+    package: `aisdk:${PACKAGE}`,
+    enabled: false,
     variants: [],
-    time: { released: 0 },
-    cost: [],
-    status: "active",
-    enabled: true,
+    cost: [{ input: 0, output: 0, cache: { read: 0, write: DOLLARS * 1_000_000 } }],
     // 0 means unknown, which turns off opencode's compaction. Prime compacts its own context.
     limit: { context: 0, output: 0 },
   }
+}
+
+const effortOf = (variant?: string) => (variant === "none" ? "off" : variant === "default" ? undefined : variant)
+
+export function toPrimeModel(model: any, api: Api, baseUrl: string) {
+  const efforts = (model.variants ?? []).map((variant: any) => effortOf(variant.id))
+  const [cost] = model.cost
+  return {
+    id: model.id,
+    name: model.name,
+    api: api.name,
+    baseUrl,
+    reasoning: efforts.length > 0,
+    thinkingLevelMap: Object.fromEntries(
+      ["off", "minimal", "low", "medium", "high", "xhigh", "max"].map((level) => [
+        level,
+        efforts.includes(level) ? (level === "off" ? "none" : level) : null,
+      ]),
+    ),
+    input: ["text", ...(model.capabilities.input.includes("image") ? ["image"] : [])],
+    contextWindow: model.limit.context,
+    maxTokens: model.limit.output,
+    cost: { input: cost?.input, output: cost?.output, cacheRead: cost?.cache.read, cacheWrite: cost?.cache.write },
+    ...(api.name === "openai-completions" && {
+      compat: {
+        supportsStore: false,
+        supportsDeveloperRole: false,
+        ...(/deepseek/.test(model.id) && {
+          requiresReasoningContentOnAssistantMessages: true,
+          thinkingFormat: "deepseek",
+        }),
+      },
+    }),
+  }
+}
+
+async function findModel(id: string) {
+  for (const ctx of hosts) {
+    const model = (await ctx.model.list()).data.find((model: any) => `${model.providerID}/${model.id}` === id)
+    if (model) return { ctx, model, api: apiOf(model.package ?? "") }
+  }
+  return {}
+}
+
+// The key joins the request here, so it never leaves opencode.
+async function target(id: string) {
+  const { ctx, model, api } = await findModel(id)
+  if (!model || !api)
+    throw new Error(`Prime Agent cannot use the model ${id}. Select a different model, or use the build agent.`)
+  const provider = (await ctx.provider.get({ providerID: model.providerID })).data
+  const { active, resolve } = ctx.integration.connection
+  const connection = await active(provider.integrationID ?? provider.id)
+  const login = connection && (await resolve(connection))
+  if (login && login.type !== "key")
+    throw new Error(
+      `Prime Agent cannot use the account login of ${provider.name}. Connect an API key, or select a different model.`,
+    )
+  const { baseURL = api.url, apiKey } = model.settings ?? {}
+  const key = login?.key ?? apiKey
+  return {
+    url: `${baseURL?.replace(/\/$/, "")}/${api.path}`,
+    model: model.modelID,
+    headers: {
+      ...model.headers,
+      ...(key && (api.path === "messages" ? { "x-api-key": key } : { authorization: `Bearer ${key}` })),
+    },
+  }
+}
+
+// Prime sends its model calls to this local address.
+export async function openGateway(
+  target: (id: string) => Promise<{ url: string; model: string; headers: Record<string, string> }>,
+  { port = 0, token = randomBytes(32).toString("hex") } = {},
+) {
+  const server: Server = createServer(async (request, response) => {
+    const abort = new AbortController()
+    response.on("close", () => abort.abort())
+    try {
+      if (request.headers.authorization !== `Bearer ${token}` && request.headers["x-api-key"] !== token)
+        return void response.writeHead(401, { server: PACKAGE }).end()
+      const { url, model, headers } = await target(decodeURIComponent(request.url!.split("/")[1]))
+      const kept = Object.entries(request.headers).filter(([name]) => /^(content-type|accept|user-agent|anthropic-|x-opencode-|session)/.test(name))
+      const answer = await fetch(url, {
+        method: "POST",
+        headers: { ...(Object.fromEntries(kept) as Record<string, string>), ...headers },
+        body: JSON.stringify({ ...((await json(request)) as object), model }),
+        signal: abort.signal,
+        // Bun stops a silent request after five minutes, and a model can think for longer.
+        timeout: false,
+      } as RequestInit)
+      const type = answer.headers.get("content-type")
+      const retry = answer.headers.get("retry-after")
+      response.writeHead(answer.status, { ...(type && { "content-type": type }), ...(retry && { "retry-after": retry }) })
+      await pipeline(Readable.fromWeb(answer.body as any), response)
+    } catch (error: any) {
+      if (response.headersSent) return void response.destroy()
+      response.writeHead(502, { "content-type": "application/json" })
+      response.end(JSON.stringify({ error: { message: error.message } }))
+    }
+  })
+  const listen = (port: number) =>
+    new Promise<number>((resolve, reject) => {
+      server.once("error", reject).listen(port, "127.0.0.1", () => {
+        server.off("error", reject)
+        resolve((server.address() as { port: number }).port)
+      })
+    })
+  let takeover: ReturnType<typeof setInterval> | undefined
+  try {
+    port = await listen(port)
+  } catch {
+    const isGateway = await fetch(`http://127.0.0.1:${port}`).then(({ headers }) => headers.get("server") === PACKAGE, () => false)
+    // A second opencode process has the same address. It serves Prime until it stops, and then this one does.
+    if (isGateway) takeover = setInterval(() => listen(port).then(() => clearInterval(takeover), () => {}), 2000)
+    else port = await listen(0)
+  }
+  return {
+    port,
+    token,
+    url: `http://127.0.0.1:${port}`,
+    close: () => {
+      clearInterval(takeover)
+      server.close()
+      server.closeAllConnections()
+    },
+  }
+}
+
+// A running Prime session keeps the address that it started with, so a restart of opencode must not change it.
+async function startGateway() {
+  const file = join(HOME, "gateway.json")
+  mkdirSync(HOME, { recursive: true, mode: 0o700 })
+  const allowed = async (id: string) => {
+    const [ctx] = hosts
+    // A command of Prime can read the token, so the token must not open every model of the user.
+    if (!((await ctx.storage.get("models")) as string[]).includes(id))
+      throw new Error(`The model ${id} is not selected in a Prime chat.`)
+    return target(id)
+  }
+  const started = await openGateway(allowed, existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {})
+  writeChanged(file, JSON.stringify({ port: started.port, token: started.token }))
+  return started
+}
+
+function isAlive(pid: number) {
+  try {
+    return process.kill(pid, 0)
+  } catch {
+    return false
+  }
+}
+
+function writeChanged(file: string, text: string) {
+  if (existsSync(file) && readFileSync(file, "utf8") === text) return
+  writeFileSync(`${file}.tmp`, text, { mode: 0o600 })
+  renameSync(`${file}.tmp`, file)
+}
+
+const sessionFile = (primeID: string) => join(HOME, "sessions", `${primeID}.jsonl`)
+const sizeOf = (primeID: string) => (existsSync(sessionFile(primeID)) ? statSync(sessionFile(primeID)).size : 0)
+
+// Copies a Prime session up to the first removed message, with its Python state. The copy works in the new folder.
+async function fork(saved: Saved, directory: string, removed?: number): Promise<Saved | undefined> {
+  const file = sessionFile(saved.primeID)
+  if (!existsSync(file)) return
+  // Prime writes the Python state up to two seconds after the last cell.
+  await sleep(Math.max(0, statSync(file).mtimeMs + 3000 - Date.now()))
+  const id = randomUUID()
+  const end = removed === undefined ? undefined : saved.marks[removed].at
+  const text = forkText(readFileSync(file).subarray(0, end).toString("utf8"), { id, cwd: directory, parentSession: file })
+  writeFileSync(sessionFile(id), text, { mode: 0o600 })
+  const state = (primeID: string, name: string) => join(HOME, "session-artifacts", primeID, name)
+  mkdirSync(state(id, ""), { recursive: true, mode: 0o700 })
+  for (const name of ["kernel-state.dill", "kernel-state.json"])
+    if (existsSync(state(saved.primeID, name))) copyFileSync(state(saved.primeID, name), state(id, name))
+  return { primeID: id, directory, marks: saved.marks.slice(0, removed), cost: spentIn(text) }
+}
+
+export function forkText(text: string, header: object) {
+  const line = text.indexOf("\n")
+  // The cut can be inside a line.
+  return JSON.stringify({ ...JSON.parse(text.slice(0, line)), ...header }) + text.slice(line, text.lastIndexOf("\n") + 1)
+}
+
+export const spentIn = (text: string) =>
+  [...text.matchAll(/"cost":\{[^{}]*"total":([\d.e+-]+)/g)].reduce((sum, match) => sum + Number(match[1]), 0)
+
+function steering(acp: ReturnType<typeof connect>, sessionId: string) {
+  return (text: string, messageId: string): Promise<boolean> =>
+    acp
+      .call("_session/steering", { sessionId, prompt: [{ type: "text", text }], messageId })
+      .then((result) => result.outcome === "injected")
+      .catch(() => false)
 }
 
 function connect(command: string, args: string[], cwd: string, onUpdate: (update: any) => void) {
@@ -454,7 +758,8 @@ export function makeConverter(emit: (part: any) => void) {
   let open: { kind: "text" | "reasoning"; source: string; id: string } | undefined
   let count = 0
   let wrote = false
-  let used: number | undefined
+  let used = 0
+  let cost = 0
   let goal: string | undefined
   const tools = new Map<string, string>()
   const end = () => {
@@ -472,7 +777,8 @@ export function makeConverter(emit: (part: any) => void) {
   }
   return {
     end,
-    used: () => used,
+    usage: () => ({ used, cost }),
+    busy: () => tools.size > 0,
     wrote: () => wrote,
     note: (value: string) => write("text", "note", value),
     update(update: any) {
@@ -508,6 +814,7 @@ export function makeConverter(emit: (part: any) => void) {
         }
         case "usage_update":
           used = update.used
+          cost = update.cost?.amount ?? cost
           return
         case "session_info_update": {
           const next = update._meta?.[META]?.goal

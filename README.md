@@ -1,14 +1,13 @@
 # opencode-prime-agent
 
-This opencode plugin runs [Prime Agent](https://github.com/PrimeIntellect-ai/prime-agent) as a model. An opencode session stays the front end, and Prime Agent does the work. Use it for long goals that you follow, steer, and stop from an opencode client.
+This opencode plugin adds [Prime Agent](https://github.com/PrimeIntellect-ai/prime-agent) as an agent, next to Build and Plan. The chat keeps its model, its login, and its place in every opencode client. Prime Agent does the work. Use it for long goals that you follow, steer, and stop from opencode.
 
 This is a community plugin. The opencode team and Prime Intellect did not build it, and the plugin is not affiliated with them.
 
 ## Read this first
 
-- **Prime Agent edits files and runs commands without a question for each action.** The plugin checks the `edit` and `shell` permissions of the opencode session one time, before each run. Use it only in projects where you accept this.
-- **The plugin copies your OpenCode Go key.** It writes the key as plain text to the login file of Prime Agent, `~/.prime/agent/auth.json`. The section [Login](#login) gives the details.
-- The plugin uses experimental opencode features. An opencode update can break it.
+- **Prime Agent edits files and runs commands without a question for each action.** It is not a sandbox. The plugin checks the `edit` and `shell` permissions of the chat one time, before each run. If a rule says "ask", opencode asks you first. If a rule says "deny", the run does not start. Use the plugin only in projects where you accept this.
+- The plugin uses experimental opencode features. An opencode update can break it. GitHub Actions tests the newest versions of opencode and Prime Agent each week.
 
 ## Install
 
@@ -42,47 +41,47 @@ If Prime Agent is in a different location, set the path in `opencode.jsonc`:
 ]
 ```
 
-## Login
-
-If opencode has an OpenCode Go key, no Prime Agent login is necessary.
-
-- The plugin copies the Go key into `~/.prime/agent/auth.json`. The `/login` command of Prime Agent uses the same file. The key is plain text in that file.
-- When the key changes in opencode, the plugin updates the copy.
-- The plugin does not change a Go login that you made in Prime Agent.
-- The plugin does not share OpenCode Zen, because Zen bills for each use. To use Zen or a different provider, run `prime-agent` and then `/login`.
-- If you log in to Zen in Prime Agent, Prime Agent can use Zen when Go fails. To stop this, set `"retry": { "failover": { "enabled": false } }` in `~/.prime/agent/settings.json`.
-- If you remove the plugin or disconnect Go in opencode, the copy stays. Run `/logout` in Prime Agent to remove it.
-- The plugin copies a saved API key only. It does not copy an OpenCode account sign-in or an environment variable.
-
 ## Use
 
-- Select the model **Prime Agent** in a session, or select a specific model below it. The list shows the Go models that opencode and Prime Agent both support. Prime Agent downloads its model list, so new models appear later.
-- Send `/prime` in a chat that uses a Go model to keep that model.
+- Send `/prime` to switch the chat to the Prime agent, or select **Prime** in the agent list. Then write as in any other chat.
+- Send `/prime <task>` to switch and start in one step.
 - Send `/prime goal <objective>` to start a goal. Prime Agent continues until the goal is complete, paused, or out of budget.
 - Send `/prime autonomous on --max-turns 40 --timeout-ms unlimited --gate "npm test"` to set limits and a quality gate. Then send the task. The default limits are 3 continuations, 12 turns, 80000 tokens, and 30 minutes.
 - Send `/prime refine` to let Prime Agent update its own notes.
+- Ask Prime Agent to do something at an interval, such as "check the build every 10 minutes". Each time, the work shows as a new reply in the chat.
 - Send a message during a run to steer the run.
 - Press stop to cancel the run.
+- Undo a message or move the chat to a different folder as usual. Prime Agent continues from that point with its own history.
+- Select the Build agent to continue without Prime Agent.
 
-Do not use the opencode `/goal` command with a Prime Agent model. Use `/prime goal`.
+If opencode stops during a run, the run continues when opencode opens the folder again.
 
-## Safety
+Do not use the opencode `/goal` command with the Prime agent. Use `/prime goal`.
 
-Prime Agent does not ask before it edits a file or runs a command. It is not a sandbox. The plugin checks the `edit` and `shell` rules of the session one time before each run. If a rule says "ask", opencode asks you first. If a rule says "deny", the run does not start. The `plan` agent cannot start Prime Agent.
+## Models and keys
+
+A Prime Agent login is not necessary. The Prime agent uses the model that you selected in the chat, with the API key that opencode already has.
+
+- The key stays in opencode. Prime Agent calls a local address, and the plugin adds the key to each request in memory. The plugin does not write the key to a file.
+- Prime Agent can use only the models that you selected in a Prime chat. Its subagents cannot select a different one.
+- Prime Agent and its commands do not get environment variables that end in `_API_KEY`.
+- The model must use the OpenAI chat, OpenAI responses, or Anthropic messages format. This includes most OpenCode Go models. For other models, the chat shows an error.
+- An account login, such as a ChatGPT or GitHub Copilot subscription, does not work. The provider needs an API key.
+- The free OpenCode Zen models do not work. OpenCode accepts them only from its own agents.
+
+The plugin keeps the sessions and settings of Prime Agent in `~/.local/share/opencode-prime-agent`. If you also use Prime Agent in a terminal, its files in `~/.prime` do not change.
 
 ## Limits
 
-- A Prime Agent heartbeat or schedule that runs between two opencode messages does not show in opencode. Use an opencode automation for scheduled work.
-- After an undo or a folder move, the plugin starts a new Prime Agent session. It sends the remaining chat as text. The Python state of the old session is lost.
-- If the opencode server stops during a run, the run stops. The opencode background service continues the run after it restarts.
-- The cost in opencode shows zero. Prime Agent tracks its own cost.
-- The plugin uses experimental opencode APIs. Run a short session after each opencode or Prime Agent update.
+- Work at an interval needs opencode. After an opencode restart, open the folder one time to start it again.
+- opencode unloads a folder after 60 minutes without activity. For work at a longer interval, set `"experimental": { "location_idle_timeout": false }` in `opencode.jsonc`.
+- After an undo, Python variables keep their last values. Prime Agent also keeps a message that you sent to steer a run.
+- After a stop, the cost of the stopped run shows with the next reply.
+- opencode has no field for a cost that a plugin reports. The plugin shows the correct cost, but it counts it as "cache write" tokens.
 
-Tested with opencode 2.6.6 and Prime Agent 0.10.10 on Windows 11. For each change, GitHub Actions also runs the smoke test on Windows, macOS, and Linux with the newest versions.
+Tested with opencode 2.6.6 and Prime Agent 0.10.10 on Windows 11. GitHub Actions runs the smoke test on Windows, macOS, and Linux.
 
 ## Development
 
 - `npm test` runs the unit tests.
 - `npm run smoke` runs the installed opencode and Prime Agent in a temporary home, with a fake key and a fake model server. It does not use your login or your sessions.
-
-To publish a version, change the version in `package.json` and create a GitHub release. The workflow uses npm trusted publishing, so the repository holds no npm token.

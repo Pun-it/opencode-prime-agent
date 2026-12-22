@@ -1,7 +1,7 @@
 {
   "name": "opencode-prime-agent",
-  "version": "0.1.0",
-  "description": "Run Prime Agent inside opencode as a model, for long goals that you can follow and steer from any opencode client.",
+  "version": "0.2.0",
+  "description": "Prime Agent as an opencode agent, for long goals that you can follow and steer from any opencode client.",
   "type": "module",
   "exports": {
     ".": "./index.ts"
