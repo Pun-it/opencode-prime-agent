@@ -1,0 +1,26 @@
+{
+  "name": "opencode-prime-agent",
+  "version": "0.1.0",
+  "description": "Run Prime Agent inside opencode as a model, for long goals that you can follow and steer from any opencode client.",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "files": [
+    "index.ts"
+  ],
+  "scripts": {
+    "test": "node --test index.test.ts",
+    "smoke": "node smoke.mjs"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "prime-agent"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Pun-it/opencode-prime-agent.git"
+  }
+}
