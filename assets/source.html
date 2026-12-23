@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Graphics of opencode-prime-agent</title>
+<!-- Source of the pictures in this folder. draw(name, seconds) shows one moment of a picture. Without seconds, it shows the still picture. -->
+<link href="https://fonts.googleapis.com/css2?family=Jost:wght@500;600;700&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+body { margin: 0; background: #0c2b30; }
+div { width: max-content; margin-bottom: 40px; }
+svg { display: block; overflow: hidden; }
+symbol { overflow: visible; }
+svg * { stroke-linejoin: round; stroke-linecap: round; }
+text { font-family: Jost, sans-serif; font-weight: 600; }
+.mono { font-family: "IBM Plex Mono", monospace; }
+</style>
+<svg width="0" height="0" style="position: absolute"><defs>
+<symbol id="collar" viewBox="0 0 24 70"><rect x="3" y="3" width="18" height="64" rx="6" fill="#F7ECD0" stroke="#0C2B30" stroke-width="5"/><circle cx="12" cy="13" r="3" fill="#0C2B30"/><circle cx="12" cy="57" r="3" fill="#0C2B30"/></symbol>
+<symbol id="phone" viewBox="0 0 150 260"><rect x="5" y="5" width="140" height="250" rx="24" fill="#EE6A4A" stroke="#0C2B30" stroke-width="7"/><rect x="17" y="32" width="116" height="190" rx="8" fill="#FFF8E6" stroke="#0C2B30" stroke-width="5"/><path d="M58 19 H92" fill="none" stroke="#0C2B30" stroke-width="7"/><circle cx="75" cy="238" r="8" fill="#F7ECD0" stroke="#0C2B30" stroke-width="4"/><path d="M32 62 H104 Q112 62 112 70 V94 Q112 102 104 102 H50 L36 116 V102 H32 Q28 102 28 94 V70 Q28 62 32 62 Z" fill="#F5B93A" stroke="#0C2B30" stroke-width="4"/><path d="M42 77 H96 M42 89 H78" fill="none" stroke="#0C2B30" stroke-width="5"/><path d="M50 132 H118 Q122 132 122 140 V164 Q122 172 118 172 H114 V186 L100 172 H50 Q44 172 44 164 V140 Q44 132 50 132 Z" fill="#9FD3CC" stroke="#0C2B30" stroke-width="4"/><path d="M58 147 H106 M58 159 H90" fill="none" stroke="#0C2B30" stroke-width="5"/></symbol>
+<symbol id="machine" viewBox="0 0 280 365"><rect x="46" y="8" width="44" height="70" rx="6" fill="#EE6A4A" stroke="#0C2B30" stroke-width="6"/><rect x="38" y="0" width="60" height="20" rx="6" fill="#F7ECD0" stroke="#0C2B30" stroke-width="6"/><path d="M150 66 V38 Q150 18 175 18 Q200 18 200 38 V66" fill="#9FD3CC" stroke="#0C2B30" stroke-width="6"/><circle cx="175" cy="42" r="11" fill="#FFF8E6" stroke="#0C2B30" stroke-width="4"/><path d="M175 42 L182 36" fill="none" stroke="#0C2B30" stroke-width="4"/><rect x="10" y="62" width="260" height="278" rx="26" fill="#F7ECD0" stroke="#0C2B30" stroke-width="7"/><rect x="10" y="62" width="260" height="62" rx="26" fill="#F5B93A" stroke="#0C2B30" stroke-width="7"/><rect x="30" y="142" width="108" height="82" rx="10" fill="#0C2B30" stroke="#0C2B30" stroke-width="5"/><circle cx="195" cy="183" r="40" fill="#FFF8E6" stroke="#0C2B30" stroke-width="6"/><path d="M195 183 L218 163" fill="none" stroke="#EE6A4A" stroke-width="7"/><circle cx="195" cy="183" r="6" fill="#0C2B30"/><path d="M165 183 H173 M195 153 V161 M217 183 H225" fill="none" stroke="#0C2B30" stroke-width="4"/><circle cx="50" cy="256" r="9" fill="#EE6A4A" stroke="#0C2B30" stroke-width="4"/><circle cx="80" cy="256" r="9" fill="#9FD3CC" stroke="#0C2B30" stroke-width="4"/><circle cx="110" cy="256" r="9" fill="#F5B93A" stroke="#0C2B30" stroke-width="4"/><circle cx="140" cy="256" r="9" fill="#EE6A4A" stroke="#0C2B30" stroke-width="4"/><path d="M180 250 H245 M180 268 H245" fill="none" stroke="#0C2B30" stroke-width="6"/><rect x="28" y="340" width="36" height="22" rx="4" fill="#0C2B30" stroke="#0C2B30" stroke-width="4"/><rect x="216" y="340" width="36" height="22" rx="4" fill="#0C2B30" stroke="#0C2B30" stroke-width="4"/></symbol>
+<symbol id="wide" viewBox="0 0 520 290"><rect x="8" y="38" width="504" height="230" rx="26" fill="#F7ECD0" stroke="#0C2B30" stroke-width="7"/><rect x="8" y="38" width="504" height="86" rx="26" fill="#F5B93A" stroke="#0C2B30" stroke-width="7"/><rect x="34" y="140" width="150" height="100" rx="10" fill="#0C2B30" stroke="#0C2B30" stroke-width="5"/><circle cx="258" cy="190" r="48" fill="#FFF8E6" stroke="#0C2B30" stroke-width="6"/><path d="M258 190 L286 166" fill="none" stroke="#EE6A4A" stroke-width="7"/><circle cx="258" cy="190" r="6" fill="#0C2B30"/><path d="M218 190 H228 M258 150 V160 M288 190 H298" fill="none" stroke="#0C2B30" stroke-width="4"/><circle cx="344" cy="172" r="12" fill="#EE6A4A" stroke="#0C2B30" stroke-width="4"/><circle cx="384" cy="172" r="12" fill="#9FD3CC" stroke="#0C2B30" stroke-width="4"/><circle cx="424" cy="172" r="12" fill="#F5B93A" stroke="#0C2B30" stroke-width="4"/><circle cx="464" cy="172" r="12" fill="#EE6A4A" stroke="#0C2B30" stroke-width="4"/><path d="M334 212 H476 M334 236 H476" fill="none" stroke="#0C2B30" stroke-width="6"/><rect x="50" y="268" width="44" height="20" rx="4" fill="#0C2B30" stroke="#0C2B30" stroke-width="4"/><rect x="426" y="268" width="44" height="20" rx="4" fill="#0C2B30" stroke="#0C2B30" stroke-width="4"/></symbol>
+<symbol id="project" viewBox="0 0 240 214"><path d="M30 20 H92 L114 42 V130 H30 Z" fill="#FFF8E6" stroke="#0C2B30" stroke-width="6"/><path d="M92 20 V42 H114" fill="#9FD3CC" stroke="#0C2B30" stroke-width="5"/><path d="M46 56 H96 M46 74 H86 M46 92 H98" fill="none" stroke="#0C2B30" stroke-width="6"/><rect x="108" y="46" width="106" height="82" rx="10" fill="#0C2B30" stroke="#0C2B30" stroke-width="6"/><path d="M128 68 L146 84 L128 100" fill="none" stroke="#F5B93A" stroke-width="8"/><path d="M156 102 H190" fill="none" stroke="#F7ECD0" stroke-width="8"/><path d="M8 108 H232 L218 208 H22 Z" fill="#EE6A4A" stroke="#0C2B30" stroke-width="7"/><path d="M8 108 H232 L228 134 H12 Z" fill="#F5B93A" stroke="#0C2B30" stroke-width="6"/><path d="M70 146 L76 196 M170 146 L164 196" fill="none" stroke="#0C2B30" stroke-width="5"/><rect x="88" y="154" width="64" height="26" rx="6" fill="#F7ECD0" stroke="#0C2B30" stroke-width="5"/></symbol>
+<symbol id="provider" viewBox="0 0 220 265"><path d="M110 62 V8" fill="none" stroke="#0C2B30" stroke-width="7"/><circle cx="110" cy="10" r="9" fill="#EE6A4A" stroke="#0C2B30" stroke-width="5"/><path d="M86 -4 Q76 10 86 24 M134 -4 Q144 10 134 24" fill="none" stroke="#F7ECD0" stroke-width="6"/><path d="M42 104 Q42 52 110 52 Q178 52 178 104 Z" fill="#9FD3CC" stroke="#0C2B30" stroke-width="6"/><rect x="28" y="100" width="164" height="140" rx="6" fill="#F7ECD0" stroke="#0C2B30" stroke-width="7"/><path d="M48 168 V146 Q48 130 64 130 Q80 130 80 146 V168 Z" fill="#F5B93A" stroke="#0C2B30" stroke-width="4"/><path d="M94 168 V146 Q94 130 110 130 Q126 130 126 146 V168 Z" fill="#9FD3CC" stroke="#0C2B30" stroke-width="4"/><path d="M140 168 V146 Q140 130 156 130 Q172 130 172 146 V168 Z" fill="#F5B93A" stroke="#0C2B30" stroke-width="4"/><path d="M48 214 V192 Q48 176 64 176 Q80 176 80 192 V214 Z" fill="#9FD3CC" stroke="#0C2B30" stroke-width="4"/><path d="M94 214 V192 Q94 176 110 176 Q126 176 126 192 V214 Z" fill="#F5B93A" stroke="#0C2B30" stroke-width="4"/><path d="M140 214 V192 Q140 176 156 176 Q172 176 172 192 V214 Z" fill="#9FD3CC" stroke="#0C2B30" stroke-width="4"/><rect x="8" y="230" width="204" height="30" rx="6" fill="#EE6A4A" stroke="#0C2B30" stroke-width="7"/></symbol>
+<symbol id="valve" viewBox="0 0 150 150"><rect x="56" y="2" width="38" height="30" rx="5" fill="#F7ECD0" stroke="#0C2B30" stroke-width="5"/><path d="M40 6 H110" fill="none" stroke="#0C2B30" stroke-width="14"/><path d="M40 6 H110" fill="none" stroke="#EE6A4A" stroke-width="7"/><circle cx="75" cy="80" r="58" fill="#F5B93A" stroke="#0C2B30" stroke-width="7"/><circle cx="75" cy="80" r="40" fill="#F7ECD0" stroke="#0C2B30" stroke-width="5"/><circle cx="75" cy="31" r="4" fill="#0C2B30"/><circle cx="75" cy="129" r="4" fill="#0C2B30"/><circle cx="26" cy="80" r="4" fill="#0C2B30"/><circle cx="124" cy="80" r="4" fill="#0C2B30"/></symbol>
+<symbol id="plugicon" viewBox="0 0 60 60"><path d="M10 22 H22 Q18 8 30 8 Q42 8 38 22 H50 V30 Q62 27 60 38 Q58 47 50 44 V54 H10 Z" fill="#9FD3CC" stroke="#0C2B30" stroke-width="5"/></symbol>
+<symbol id="keylock" viewBox="0 0 120 70"><circle cx="30" cy="35" r="26" fill="#9FD3CC" stroke="#0C2B30" stroke-width="5"/><circle cx="30" cy="30" r="7" fill="#0C2B30"/><path d="M30 34 V46" fill="none" stroke="#0C2B30" stroke-width="7"/><path d="M36 30 H92 V22 A18 18 0 1 1 92 48 V40 H80 V50 H70 V40 H62 V48 H52 V40 H36 Z" fill="#FFF8E6" stroke="#0C2B30" stroke-width="5"/><circle cx="98" cy="35" r="6" fill="#0C2B30"/></symbol>
+</defs></svg>
+<div data-shot="hero"></div>
+<div data-shot="how-it-works"></div>
+<div data-shot="long-run"></div>
+<div data-shot="portrait"></div>
+<script>
+const INK = "#0C2B30", CREAM = "#F7ECD0", WHITE = "#FFF8E6", YELLOW = "#F5B93A", CORAL = "#EE6A4A", MINT = "#9FD3CC"
+const MESSAGE = ["#F9C95C", "#FFE4A3"], MODEL = [CORAL, "#F79A80"]
+const NOTE = "Community plugin. Not affiliated with opencode or Prime Intellect."
+
+const text = (x, y, size, lines, { fill = CREAM, anchor = "start", weight = 600, gap = 1.2, mono } = {}) =>
+  [lines].flat().map((line, i) => `<text x="${x}" y="${y + i * size * gap}" font-size="${size}" fill="${fill}" text-anchor="${anchor}" style="font-weight:${weight}" ${mono ? 'class="mono"' : ""}>${line}</text>`).join("")
+const use = (id, x, y, width, height, extra = "") => `<use href="#${id}" x="${x}" y="${y}" width="${width}" height="${height}" ${extra}/>`
+const collar = (x, y, vertical) => use("collar", x - 12, y - 35, 24, 70, vertical ? `transform="rotate(90 ${x} ${y})"` : "")
+const tube = (d, [color, light], width = 40) =>
+  [[INK, width + 12], [color, width], [light, width * 0.36]].map(([c, w]) => `<path d="${d}" fill="none" stroke="${c}" stroke-width="${w}" style="stroke-linecap:butt"/>`).join("")
+const step = (x, y, n, on) =>
+  `<g transform="translate(${x} ${y}) scale(${on ? 1.3 : 1})"><circle r="23" fill="${on ? WHITE : YELLOW}" stroke="${INK}" stroke-width="4"/>${text(0, 10, 28, n, { fill: INK, anchor: "middle", weight: 700 })}</g>`
+const gear = (x, y, r, color, angle) =>
+  `<g transform="translate(${x} ${y}) rotate(${angle})" fill="${color}">${[0, 45, 90, 135, 180, 225, 270, 315].map((a) => `<rect x="-5" y="${-r - 8}" width="10" height="12" transform="rotate(${a})"/>`).join("")}<circle r="${r}"/><circle r="8" fill="${INK}"/></g>`
+const machine = (x, y, scale, angle) =>
+  `<g transform="translate(${x} ${y}) scale(${scale})">${use("machine", 0, 0, 280, 365)}${gear(62, 176, 25, YELLOW, angle)}${gear(104, 194, 19, MINT, (-angle * 4) / 3)}${text(140, 104, 36, "Prime Agent", { fill: INK, anchor: "middle", weight: 700 })}</g>`
+const wide = (x, y, angle) =>
+  `<g transform="translate(${x} ${y})">${use("wide", 0, 0, 520, 290)}${gear(84, 184, 28, YELLOW, angle)}${gear(134, 206, 20, MINT, (-angle * 4) / 3)}${text(260, 98, 44, "Prime Agent", { fill: INK, anchor: "middle", weight: 700 })}</g>`
+const house = (x, y, width, height, sign, size) => {
+  const middle = x + width / 2
+  return `<path d="M${x - 16} ${y + 2} L${middle} ${y - 72} L${x + width + 16} ${y + 2} Z" fill="${CORAL}" stroke="${INK}" stroke-width="6"/>
+    <rect x="${x}" y="${y}" width="${width}" height="${height}" rx="4" fill="${CREAM}" stroke="${INK}" stroke-width="7"/>
+    <rect x="${x - 16}" y="${y + height - 4}" width="${width + 32}" height="22" rx="4" fill="${YELLOW}" stroke="${INK}" stroke-width="6"/>
+    <rect x="${sign - size * 2.8}" y="${y - 46}" width="${size * 5.6}" height="${size * 1.45}" rx="8" fill="${WHITE}" stroke="${INK}" stroke-width="6"/>
+    ${text(sign, y - 46 + size * 1.05, size, "opencode", { fill: INK, anchor: "middle", weight: 700 })}`
+}
+const plugin = (x, y, scale = 1) => `<g transform="translate(${x} ${y}) scale(${scale})">${use("valve", -75, -80, 150, 150)}${use("plugicon", -25, -26, 50, 50)}</g>`
+const gateway = (x, y, scale = 1, angle = 0) => `<g transform="translate(${x} ${y}) scale(${scale})">${use("valve", -75, -80, 150, 150)}<g transform="rotate(${angle})">${use("keylock", -44, -26, 88, 51)}</g></g>`
+const frame = (width, height, inside) => `<svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="#14666B"/>${inside}</svg>`
+
+const ICONS = {
+  message: `<rect x="-14" y="-9" width="28" height="18" rx="2" fill="${YELLOW}" stroke="${INK}" stroke-width="3"/><path d="M-14 -8 L0 3 L14 -8" fill="none" stroke="${INK}" stroke-width="3"/>`,
+  work: `<path d="M-10 -12 H4 L11 -5 V12 H-10 Z" fill="${MINT}" stroke="${INK}" stroke-width="3"/><path d="M-5 2 H6 M-5 7 H6" stroke="${INK}" stroke-width="2.5"/>`,
+  request: `<circle r="10" fill="${CORAL}" stroke="${INK}" stroke-width="3"/>${text(0, 6, 17, "?", { fill: WHITE, anchor: "middle", weight: 700 })}`,
+  signed: `<circle cx="-8" r="7" fill="${YELLOW}" stroke="${INK}" stroke-width="3"/><path d="M-1 0 H14 M8 0 V6 M13 0 V6" fill="none" stroke="${INK}" stroke-width="3.5"/>`,
+  answer: `<circle r="10" fill="${MINT}" stroke="${INK}" stroke-width="3"/><path d="M-5 0 L-1 4 L5 -4" fill="none" stroke="${INK}" stroke-width="3"/>`,
+}
+// Puts a drawing on a path and turns it in the direction of travel. The picture on a capsule stays upright.
+const onPath = (d, part, inside) => {
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path")
+  path.setAttribute("d", d)
+  const length = path.getTotalLength(), at = path.getPointAtLength(length * part)
+  const a = path.getPointAtLength(Math.max(0, length * part - 2)), b = path.getPointAtLength(Math.min(length, length * part + 2))
+  const angle = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI
+  return `<g transform="translate(${at.x} ${at.y}) rotate(${angle})">${inside(angle)}</g>`
+}
+const arrows = (d, part) => onPath(d, part, () => [-16, 0, 16].map((x) => `<path d="M${x - 4} -8 L${x + 4} 0 L${x - 4} 8" fill="none" stroke="${INK}" stroke-width="5"/>`).join(""))
+const capsule = (icon, d, part) => onPath(d, part, (angle) => `<path d="M-34 -16 H22 C38 -16 45 -7 45 0 C45 7 38 16 22 16 H-34 Z" fill="${WHITE}" stroke="${INK}" stroke-width="4"/>
+    <rect x="-44" y="-16" width="14" height="32" rx="5" fill="${INK}" stroke="${INK}" stroke-width="3"/><path d="M21 -14 V14" stroke="${INK}" stroke-width="4"/>
+    <g transform="translate(-6 0) rotate(${-angle})">${ICONS[icon]}</g>`)
+
+// One round trip in seconds: [picture, path, start, end]. The still picture shows each capsule at its last value.
+const LOOP = 11
+const ease = (x) => (x < 0.5 ? 2 * x * x : 1 - (-2 * x + 2) ** 2 / 2)
+const trips = (list, t) =>
+  list.map(([icon, d, from, to, rest]) => {
+    if (t === undefined) return [rest ?? []].flat().map((part) => capsule(icon, d, part)).join("")
+    return t >= from && t <= to ? capsule(icon, d, ease((t - from) / (to - from))) : ""
+  }).join("")
+const during = (t, from, to) => t !== undefined && t >= from && t < to
+// 1080 degrees in each loop, so the last frame joins the first frame.
+const turning = (t) => (t === undefined ? 0 : (Math.max(0, Math.min(t, 8.8) - 2) / 6.8) * 1080)
+const keyTurn = (t) => (t === undefined ? 0 : 90 * Math.max(0, Math.min(1, (t - 3.6) / 0.35, (4.6 - t) / 0.35)))
+
+const FRAMES = {
+  hero: () => {
+    const message = "M112 306 H1150", request = "M860 414 H500", out = "M500 414 V532 H1060", answer = "M1060 532 H500"
+    return frame(1280, 640, `
+      ${text(48, 88, 62, "Prime Agent in your opencode chat", { weight: 700 })}
+      ${text(50, 136, 28, "Give it a long goal. Follow, steer, and stop it from any opencode client.", { weight: 500 })}
+      ${house(236, 230, 350, 336, 411, 34)}
+      ${tube(message, MESSAGE)}${tube(request, MODEL)}${tube(out, MODEL)}
+      ${collar(586, 306)}${collar(586, 414)}${collar(586, 532)}
+      ${capsule("message", message, 0.103)}${capsule("message", message, 0.51)}${arrows(message, 0.59)}${capsule("work", message, 0.88)}${arrows("M586 306 H400", 0.45)}
+      ${capsule("request", request, 0.36)}${arrows(request, 0.6)}${capsule("signed", out, 0.42)}${arrows(out, 0.54)}${capsule("answer", answer, 0.2)}${arrows(answer, 0.34)}
+      ${use("phone", 50, 204, 124, 215)}${text(112, 460, 30, "You", { anchor: "middle", weight: 700 })}
+      ${plugin(350, 306, 0.82)}${text(350, 390, 27, "Plugin", { fill: INK, anchor: "middle", weight: 700 })}
+      ${gateway(500, 414, 0.82)}${text(434, 446, 27, ["Holds", "your key"], { fill: INK, anchor: "end", weight: 700 })}
+      ${machine(772, 176, 0.8, 0)}
+      ${use("project", 1062, 192, 184, 164)}${text(1154, 394, 30, "Your project", { anchor: "middle", weight: 700 })}
+      ${use("provider", 1014, 424, 120, 145)}${text(1144, 508, 27, ["Model", "provider"], { weight: 700 })}
+      ${text(48, 620, 25, "github.com/Pun-it/opencode-prime-agent", { mono: true, weight: 500 })}
+      ${text(1236, 620, 20, NOTE, { anchor: "end", weight: 500 })}`)
+  },
+  "how-it-works": (t) => {
+    const message = "M125 330 H1110", work = "M1120 330 H1460", back = "M1110 330 H125"
+    const request = "M1080 520 H590", out = "M590 520 V770 H1456", answer = "M1456 770 H590 V520", home = "M590 520 H1080"
+    return frame(1600, 900, `
+      ${text(800, 96, 62, "Prime does the work. opencode holds your key.", { anchor: "middle", weight: 700 })}
+      ${house(270, 222, 430, 610, 485, 40)}
+      ${tube(message, MESSAGE)}${tube(work, MESSAGE)}${tube(request, MODEL)}${tube(out, MODEL)}
+      ${collar(700, 330)}${collar(700, 520)}${collar(700, 770)}
+      ${trips([
+        ["message", message, 0.4, 2.2, [0.12, 0.68]], ["request", request, 2.4, 3.7, 0.42], ["signed", out, 4.4, 5.6, 0.42], ["answer", answer, 5.9, 7, 0.2],
+        ["answer", home, 7, 7.9], ["work", work, 8, 8.8, 0.51], ["work", back, 9, 10.7, 0.5],
+      ], t)}
+      ${t === undefined ? arrows(message, 0.77) + arrows(back, 0.59) + arrows(request, 0.6) + arrows(out, 0.5) + arrows(answer, 0.29) : ""}
+      ${use("phone", 50, 236, 150, 260)}${text(125, 540, 34, "You", { anchor: "middle", weight: 700 })}
+      ${plugin(400, 330)}${text(400, 440, 32, "Plugin", { fill: INK, anchor: "middle", weight: 700 })}
+      ${gateway(590, 520, 1, keyTurn(t))}
+      ${text(500, 506, 32, "Gateway", { fill: INK, anchor: "end", weight: 700 })}${text(500, 542, 28, "on 127.0.0.1", { fill: INK, anchor: "end", weight: 500 })}
+      ${text(292, 640, 29, ["Adds your API key.", "Accepts only", "models you picked", "in a Prime chat."], { fill: INK, gap: 1.24 })}
+      ${machine(980, 210, 1, turning(t))}${use("project", 1348, 232, 224, 200)}${text(1460, 480, 34, "Your project", { anchor: "middle", weight: 700 })}
+      ${use("provider", 1346, 562, 220, 265)}${text(1456, 868, 32, "Model provider", { anchor: "middle", weight: 700 })}
+      ${step(64, 180, 1, during(t, 0, 1.2))}${text(98, 190, 30, "Send /prime")}
+      ${step(744, 262, 2, during(t, 1.2, 2.2))}${text(778, 272, 30, "Goes to Prime")}
+      ${step(1312, 180, 3, during(t, 8, 9))}${text(1346, 176, 30, ["Edits files and", "runs commands"])}
+      ${step(744, 404, 4, during(t, 9, 10.8))}${text(778, 398, 30, ["Work streams", "back to chat"])}
+      ${text(848, 482, 29, "Asks for the model", { anchor: "middle" })}${text(848, 578, 29, "with a local token", { anchor: "middle" })}
+      ${text(744, 722, 30, "Sends the request with the key")}${text(744, 830, 30, "The answer goes back to Prime")}
+      ${text(56, 880, 20, NOTE, { weight: 500 })}`)
+  },
+  "long-run": () => {
+    const steer = "M135 450 H330 C390 450 390 360 460 360 H540 C610 360 610 450 670 450 H730"
+    const undo = " C805 450 790 580 865 580 H885 C965 580 935 450 1010 450"
+    const wave = "M1120 450 H1220" + [1220, 1320, 1420].map((x) => ` C${x + 25} 450 ${x + 25} 380 ${x + 50} 380 C${x + 75} 380 ${x + 75} 450 ${x + 100} 450`).join("") + " H1640"
+    const bubble = (x) => `<path d="M${x} 492 V524" stroke="${CREAM}" stroke-width="6" stroke-dasharray="8 10"/><path d="M${x - 38} 536 H${x + 38} V582 H${x - 8} L${x - 22} 600 V582 H${x - 38} Z" fill="${WHITE}" stroke="${INK}" stroke-width="5"/><path d="M${x - 22} 552 H${x + 22} M${x - 22} 567 H${x + 6}" stroke="${INK}" stroke-width="5"/>`
+    const moments = [
+      [165, "Start", ["Send /prime.", "The chat keeps", "its model."]],
+      [500, "Steer", ["Send a message", "during the run.", "You can also stop."]],
+      [784, "Undo", ["Prime goes on from", "that point, with", "its own history."]],
+      [1068, "Restart", ["The run continues", "when opencode", "opens the folder."]],
+      [1376, "Repeat", ["\u201cCheck the build", "every 10 minutes.\u201d", "Each result is a reply."]],
+    ]
+    return frame(1600, 900, `
+      ${text(800, 100, 62, "One chat, from the first message to the last check", { anchor: "middle", weight: 700 })}
+      ${tube("M500 226 V345", MESSAGE, 34)}${tube("M760 450 H915", ["#7FA9A6", "#A8C6C3"])}
+      ${tube(steer + undo, MESSAGE)}${tube(wave, MESSAGE)}
+      <rect x="906" y="414" width="30" height="72" rx="8" fill="${CORAL}" stroke="${INK}" stroke-width="6"/>
+      <path d="M915 396 C900 333 790 333 754 390" fill="none" stroke="${CREAM}" stroke-width="9"/><path d="M734 380 L748 418 L778 392 Z" fill="${CREAM}" stroke="${INK}" stroke-width="4"/>
+      <path d="M1022 424 H1108 M1022 476 H1108" stroke="${CREAM}" stroke-width="6" stroke-dasharray="12 14"/>${collar(1010, 450)}${collar(1120, 450)}
+      <path d="M462 184 H538 L520 226 H480 Z" fill="${CORAL}" stroke="${INK}" stroke-width="6"/>${collar(500, 326, true)}
+      ${capsule("message", "M500 226 V345", 0.42)}${capsule("message", steer, 0.165)}${arrows(steer, 0.285)}${capsule("work", "M440 360 H560", 0.5)}${capsule("work", "M800 580 H950", 0.5)}
+      ${capsule("work", "M1010 450 H1120", 0.5)}${capsule("work", "M1510 450 H1640", 0.27)}
+      <circle cx="1065" cy="300" r="52" fill="${CREAM}" stroke="${INK}" stroke-width="7"/><path d="M1046 282 A27 27 0 1 0 1084 282" fill="none" stroke="${INK}" stroke-width="9"/><path d="M1065 265 V296" stroke="${CORAL}" stroke-width="10"/>
+      <circle cx="1370" cy="250" r="76" fill="${WHITE}" stroke="${INK}" stroke-width="9"/><path d="M1370 250 V200 M1370 250 L1404 268 M1370 184 V192 M1436 250 H1428 M1370 316 V308 M1304 250 H1312" fill="none" stroke="${INK}" stroke-width="8"/><circle cx="1370" cy="250" r="9" fill="${CORAL}" stroke="${INK}" stroke-width="4"/>
+      ${[1270, 1370, 1470].map(bubble).join("")}${use("phone", 60, 320, 150, 260)}
+      ${moments.map(([x, name, lines], i) => step(x, 648, i + 1) + text(x, 708, 36, name, { anchor: "middle", weight: 700 }) + text(x, 750, 29, lines, { anchor: "middle", weight: 500, gap: 1.24 })).join("")}
+      ${text(800, 880, 20, NOTE, { anchor: "middle", weight: 500 })}`)
+  },
+  portrait: (t) => {
+    const message = "M300 280 V960", back = "M300 960 V280", work = "M440 1040 H930"
+    const request = "M600 960 V575", out = "M600 575 H930", answer = "M930 575 H600", home = "M600 575 V960"
+    return frame(1080, 1350, `
+      ${text(540, 92, 60, "Prime Agent in your opencode chat", { anchor: "middle", weight: 700 })}
+      ${text(540, 148, 37, "Prime does the work. opencode holds your key.", { anchor: "middle", weight: 500 })}
+      ${house(70, 470, 650, 300, 450, 42)}
+      ${tube(message, MESSAGE)}${tube(work, MESSAGE)}${tube(request, MODEL)}${tube(out, MODEL)}
+      ${collar(300, 780, true)}${collar(600, 780, true)}${collar(720, 575)}
+      ${trips([
+        ["message", message, 0.4, 2.2, 0.252], ["request", request, 2.4, 3.7, 0.25], ["signed", out, 4.4, 5.6, 0.575], ["answer", answer, 5.9, 7],
+        ["answer", home, 7, 7.9], ["work", work, 8, 8.8, 0.65], ["work", back, 9, 10.7, 0.145],
+      ], t)}
+      ${t === undefined ? arrows(message, 0.625) + arrows(request, 0.66) : ""}
+      ${use("phone", 235, 178, 130, 226)}${text(205, 300, 36, "You", { anchor: "end", weight: 700 })}
+      ${step(424, 268, 1, during(t, 0, 1.2))}${text(460, 278, 33, ["Send /prime in a chat,", "or pick the Prime agent"])}
+      ${plugin(300, 575)}${text(214, 588, 34, "Plugin", { fill: INK, anchor: "end", weight: 700 })}
+      ${gateway(600, 575, 1, keyTurn(t))}${text(450, 668, 30, ["Gateway adds", "your API key"], { fill: INK, anchor: "middle", weight: 700, gap: 1.15 })}${text(450, 744, 28, "on 127.0.0.1", { fill: INK, anchor: "middle", weight: 500 })}
+      ${wide(180, 880, turning(t))}
+      ${use("provider", 834, 440, 220, 265)}${text(936, 752, 33, "Model provider", { anchor: "middle", weight: 700 })}
+      ${use("project", 822, 938, 220, 196)}
+      ${step(360, 830, 2, during(t, 1.2, 2.2))}${text(394, 826, 30, ["Goes to", "Prime"])}
+      ${text(646, 836, 30, ["Prime asks for the model", "with a local token"])}
+      ${step(752, 1166, 3, during(t, 8, 9))}${text(788, 1162, 30, ["Edits files and", "runs commands"])}
+      ${step(72, 830, 4, during(t, 9, 10.8))}${text(106, 826, 30, ["Work", "streams", "back"])}
+      <rect x="40" y="1218" width="1000" height="70" rx="12" fill="${INK}"/>${text(540, 1263, 29, "opencode plugin add github:Pun-it/opencode-prime-agent", { anchor: "middle", mono: true, weight: 500 })}
+      ${text(540, 1328, 22, NOTE, { anchor: "middle", weight: 500 })}`)
+  },
+}
+const draw = (name, t) => (document.querySelector(`[data-shot="${name}"]`).innerHTML = FRAMES[name](t))
+for (const name in FRAMES) draw(name)
+</script>
