@@ -13,18 +13,29 @@ const prime = process.env.PRIME_BIN ?? (existsSync(installed) ? installed : "pri
 const opencode = process.env.OPENCODE_BIN ?? "opencode"
 const listen = (server) => new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server.address().port)))
 
+const PIXEL =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
 const calls = []
+// A pending gate holds each reply after its first words.
+let gate
+const hold = () => {
+  const { promise, resolve } = Promise.withResolvers()
+  gate = promise
+  return resolve
+}
 const model = createServer(async (request, response) => {
   let body = ""
   for await (const chunk of request) body += chunk
   const { model, messages = [] } = JSON.parse(body || "{}")
-  const turns = messages.filter((message) => message.role === "user").length
-  calls.push({ key: request.headers.authorization, model, turns })
+  const [turns, replies] = ["user", "assistant"].map((role) => messages.filter((message) => message.role === role).length)
+  calls.push({ key: request.headers.authorization, model, turns, replies })
   const usage = { prompt_tokens: 100, completion_tokens: 0, total_tokens: 100 }
   const chunk = (delta, finish_reason = null) =>
     `data: ${JSON.stringify({ id: "1", object: "chat.completion.chunk", created: 1, model, choices: [{ index: 0, delta, finish_reason }], usage })}\n\n`
   response.writeHead(200, { "content-type": "text/event-stream" })
-  response.end(chunk({ role: "assistant", content: `turns=${turns} model=${model}` }) + chunk({}, "stop") + "data: [DONE]\n\n")
+  response.write(chunk({ role: "assistant", content: `turns=${turns} model=${model}` }))
+  await gate
+  response.end(chunk({}, "stop") + "data: [DONE]\n\n")
 })
 const modelPort = await listen(model)
 const probe = createServer()
@@ -95,13 +106,17 @@ const api = async (method, path, body) => {
   const value = text ? JSON.parse(text) : undefined
   return value?.data ?? value
 }
+let session
+const messages = () => api("GET", `/api/session/${session.id}/message?limit=100`)
 const until = async (what, check) => {
+  let problem
   for (let tries = 0; tries < 240; tries++) {
-    const value = await check().catch(() => undefined)
+    const value = await check().catch((error) => void (problem = error))
     if (value) return value
     await sleep(250)
   }
-  throw new Error(`Timed out: ${what}`)
+  const seen = session && [await messages(), await api("GET", `/api/session/${session.id}/inbox`)]
+  throw new Error(`Timed out: ${what} (${problem?.message})\nMessages: ${JSON.stringify(seen)}\nModel calls: ${JSON.stringify(calls)}`)
 }
 
 try {
@@ -125,18 +140,16 @@ try {
       model: { providerID: "fake", id: "one" },
       location: { directory: project },
     })
-  let session = await create()
-  const messages = () => api("GET", `/api/session/${session.id}/message?limit=100`)
+  session = await create()
+  const send = (text) => api("POST", `/api/session/${session.id}/prompt`, { text })
+  const answers = async (id, reply) => {
+    const seen = await messages()
+    const after = seen.slice(0, Math.max(0, seen.findIndex((item) => item.id === id)))
+    return after.some((item) => item.type === "idle") && JSON.stringify(after).includes(reply)
+  }
   const say = async (text, reply) => {
-    const { id } = await api("POST", `/api/session/${session.id}/prompt`, { text })
-    let seen = []
-    await until(`the reply "${reply}"`, async () => {
-      seen = await messages()
-      const after = seen.slice(0, seen.findIndex((item) => item.id === id))
-      return after.some((item) => item.type === "idle") && JSON.stringify(after).includes(reply)
-    }).catch((error) => {
-      throw new Error(`${error.message}\nMessages: ${JSON.stringify(seen)}\nModel calls: ${JSON.stringify(calls)}`)
-    })
+    const { id } = await send(text)
+    await until(`the reply "${reply}"`, () => answers(id, reply))
     return id
   }
   // Prime adds one message of its own.
@@ -150,6 +163,63 @@ try {
   const replies = (await messages()).filter((item) => item.type === "assistant")
   assert.deepEqual(replies.map((item) => Number(item.cost.toFixed(4))), [0.1, 0.1])
 
+  // A message during a run must leave the waiting list when Prime reads it, not at the end of the run.
+  session = await create()
+  const inbox = () => api("GET", `/api/session/${session.id}/inbox`)
+  const shows = (text) => async () => JSON.stringify(await messages()).includes(text)
+  let release = hold()
+  await send("long task")
+  await until("the run starts", shows("turns=2 model=one"))
+  await send("steer")
+  assert.equal((await inbox()).length, 1)
+  const first = release
+  release = hold()
+  first()
+  await until("Prime reads the steer", shows("turns=3 model=one"))
+  assert.deepEqual(await inbox(), [])
+  assert.deepEqual(
+    (await messages()).map((item) => item.type).filter((type) => /user|assistant|idle/.test(type)),
+    ["assistant", "user", "assistant", "user"],
+  )
+  release()
+  await until("the run ends", async () => (await messages())[0].type === "idle")
+  const steered = (await messages()).find((item) => item.text === "steer").id
+  await api("POST", `/api/session/${session.id}/revert/stage`, { messageID: steered })
+  await say("after the undo", "turns=4 model=one")
+  assert.equal(calls.at(-1).replies, 1)
+
+  // Text of opencode, such as its goal, has no prompt hook. Prime gets it in the next step, during the same run.
+  // Prime cannot take an image during a run, so this message gets its own run at the end of the same step.
+  for (const [what, add] of [
+    ["synthetic", { text: "goal text" }],
+    ["prompt", { text: "see image", files: [{ uri: PIXEL, name: "pixel.png" }] }],
+  ]) {
+    const before = calls.length
+    release = hold()
+    await send(`task before ${what}`)
+    await until("the model gets the task", async () => calls.length > before)
+    await until("the run starts", async () => JSON.stringify((await messages())[0]).includes("turns="))
+    await api("POST", `/api/session/${session.id}/${what}`, add)
+    await send("steer")
+    release()
+    gate = undefined
+    await until(`Prime gets the ${what}`, async () => (await messages())[0].type === "idle" && (await inbox()).length === 0)
+    const seen = await messages()
+    const types = seen.slice(1, seen.findIndex((item) => item.text === `task before ${what}`)).map((item) => item.type)
+    assert.deepEqual(types, ["assistant", "user", what === "prompt" ? "user" : what, "assistant"])
+    assert.equal(calls.length - before, 3)
+  }
+
+  // Prime did not read this message before the stop, so the next run must bring it.
+  release = hold()
+  await send("another task")
+  await until("the run starts", async () => JSON.stringify((await messages())[0]).includes("turns="))
+  const { id } = await send("after the stop")
+  await api("POST", `/api/session/${session.id}/interrupt?resume=true`)
+  release()
+  gate = undefined
+  await until("the message arrives after the stop", () => answers(id, "turns="))
+
   // A changed option reloads the plugin. A new chat must reach the new copy of it.
   settings.plugins[0].options.reload = true
   writeFileSync(join(config, "opencode.json"), JSON.stringify(settings))
@@ -161,9 +231,12 @@ try {
   shutdown()
   await sleep(1000)
   const folder = ENV.PRIME_AGENT_CODING_AGENT_DIR
-  for (const item of readdirSync(folder, { recursive: true, withFileTypes: true }))
-    if (item.isFile())
-      assert.ok(!readFileSync(join(item.parentPath, item.name)).includes("fake-key"), `${item.name} holds the key`)
+  const files = await until("Prime closes its files", async () =>
+    readdirSync(folder, { recursive: true, withFileTypes: true })
+      .filter((item) => item.isFile())
+      .map((item) => [item.name, readFileSync(join(item.parentPath, item.name))]),
+  )
+  for (const [name, bytes] of files) assert.ok(!bytes.includes("fake-key"), `${name} holds the key`)
   console.log(`Passed with ${calls.length} model calls.`)
 } catch (error) {
   console.error(log.slice(-3000))

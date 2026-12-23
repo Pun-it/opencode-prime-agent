@@ -30,7 +30,21 @@ export const ENV = {
   PRIME_AGENT_TELEMETRY: "0",
 }
 
-type Run = { stop(): void; steer?(text: string, id: string): Promise<boolean> }
+type Run = {
+  since: number
+  stop(): void
+  signal: AbortSignal
+  steer?(text: string, id: string): Promise<boolean>
+  // The messages that Prime got and that opencode still shows as waiting.
+  waiting: Set<string>
+  // The output of the run. A function ends one step of opencode, and the next step reads on.
+  parts: Readable
+  reader: AsyncIterator<any>
+  // False between two steps, and while a message waits for the end of the run.
+  open: boolean
+  // The size of the Prime session at the end of the last step.
+  at: number
+}
 type Mark = { id: string; at: number }
 type Saved = {
   primeID: string
@@ -54,6 +68,8 @@ export default {
     const command: string = ctx.options?.command ?? findPrime()
     const running = new Map<string, Run>()
     const settled = new Map<string, Promise<unknown>>()
+    // The messages that Prime got during its runs. A stop clears them, because Prime may not have read the last ones.
+    const given = new Map<string, Set<string>>()
     const idle = new Map<string, Idle>()
     const newest = new Map<string, { id: string; wake: boolean }>()
     const chosen = new Map<string, { providerID: string; id: string; variant?: string }>()
@@ -102,12 +118,13 @@ export default {
       const saved = await load(event.sessionID)
       if (saved) await save(event.sessionID, { ...saved, marks: [] })
     })
-    // opencode holds a steer until the next model step, but a whole Prime run is one step.
+    // opencode holds a steer until the next model step, but Prime must get it during its run.
     await ctx.session.hook("prompt", async (event: any) => {
       const run = running.get(event.sessionID)
       const { text, files, agents, skills } = event.prompt
       if (!run?.steer || event.delivery !== "steer" || files?.length || agents?.length || skills?.length) return
-      if (await run.steer(text, event.messageID)) event.metadata = { ...event.metadata, primeSteered: true }
+      if ((await ctx.session.get({ sessionID: event.sessionID })).agent !== AGENT) return
+      if ((await run.steer(text, event.messageID)) && !run.signal.aborted) given.get(event.sessionID)!.add(event.messageID)
     })
     await ctx.session.hook("context", async (event: any) => {
       if (event.agent !== AGENT) return
@@ -126,7 +143,8 @@ export default {
       const seen = messages.findIndex((message: any) => message.id === saved?.marks.at(-1)?.id)
       const user = messages.findLast((message: any) => message.role === "user" && message.id)
       if (user) newest.set(sessionID, { id: user.id, wake: Boolean(user.metadata?.primeWake) })
-      event.messages = messages.slice(seen + 1).filter((message: any) => !message.metadata?.primeSteered)
+      ids.forEach((id: any) => running.get(sessionID)?.waiting.delete(id))
+      event.messages = messages.slice(seen + 1).filter((message: any) => !given.get(sessionID)?.has(message.id))
     })
     await ctx.command.transform((editor: any) =>
       editor.add({
@@ -163,8 +181,16 @@ export default {
 
     // opencode closes the stream only at its next chunk, so a stop during a silent tool must come from the event.
     const watch = async () => {
-      for await (const event of ctx.event.subscribe({ types: ["session.execution.interrupted"] }))
-        running.get(event.data.sessionID)?.stop()
+      const ends = ["session.execution.interrupted", "session.execution.failed", "session.execution.succeeded"]
+      const moves = ["session.inbox.enqueued", "session.inbox.cancelled", "session.inbox.delivery.changed"]
+      for await (const { type, created, data } of ctx.event.subscribe({ types: [...ends, ...moves] })) {
+        const run = running.get(data.sessionID)
+        if (!run) continue
+        if (type === "session.inbox.enqueued") given.get(data.sessionID)!.has(data.inboxID) && run.waiting.add(data.inboxID)
+        else if (moves.includes(type)) run.waiting.delete(data.inboxID)
+        // After a stop, the next run can start before this event arrives.
+        else if (run.since <= created) run.stop()
+      }
     }
     watch().catch((error) => console.error("Prime Agent plugin stopped listening for events:", error))
 
@@ -246,25 +272,35 @@ export default {
       return connect(command, ["--mode", "acp", "--cwd", directory, ...resume], directory, onUpdate)
     }
 
-    async function run(options: any, emit: (part: any) => void, entry: Run, signal: AbortSignal) {
+    // Returns the function that ends the last step.
+    async function run(options: any, entry: Run) {
+      const { signal } = entry
       signal.throwIfAborted()
       const sessionID: string = options.headers["x-opencode-session-id"]
-      const convert = makeConverter(emit)
+      const convert = makeConverter((part) => entry.parts.push(part))
       const finish = async (reason = "stop") => {
-        convert.end()
         const { used, cost } = convert.usage()
         const saved = await load(sessionID)
         const spent = saved ? Math.max(0, Math.round((cost - saved.cost) / DOLLARS)) : 0
         if (saved && spent) await save(sessionID, { ...saved, cost: saved.cost + spent * DOLLARS })
         const total = Math.max(used, spent)
-        emit({
+        return {
           type: "finish",
           finishReason: { unified: reason, raw: reason },
           usage: {
             inputTokens: { total, noCache: total - spent, cacheRead: 0, cacheWrite: spent },
             outputTokens: { total: 0 },
           },
-        })
+        }
+      }
+      // opencode moves a waiting message into the chat only between two steps, so a step ends when Prime reads one.
+      const show = (update: any, primeID: string) => {
+        if (entry.open && entry.waiting.size > 0 && convert.split(update)) {
+          entry.open = false
+          entry.at = sizeOf(primeID)
+          entry.parts.push(finish)
+        }
+        convert.update(update)
       }
 
       const latest = newest.get(sessionID)
@@ -272,15 +308,16 @@ export default {
       if (latest?.wake) {
         if (waiting) {
           await mark(sessionID, { id: latest.id, at: waiting.at })
-          await follow(waiting, convert, entry, signal)
+          await follow(waiting, show, entry)
         } else convert.note("The work of Prime Agent ended before opencode could show it.")
-        return finish()
+        convert.end()
+        return finish
       }
-      const last = options.prompt.findLastIndex((message: any) => message.role !== "user" && message.role !== "system")
-      const fresh = options.prompt.slice(last + 1).filter((message: any) => message.role === "user")
+      const { last, fresh } = newestOf(options.prompt)
       if (fresh.length === 0) {
         convert.note("Prime Agent received this message during its last run.")
-        return finish()
+        convert.end()
+        return finish
       }
 
       const { providerID, id: modelID, variant } = chosen.get(sessionID)!
@@ -327,7 +364,7 @@ export default {
           marking = mark(sessionID, { id: latest.id, at })
           at = undefined
         }
-        convert.update(update)
+        show(update, saved!.primeID)
       })
       const cancel = () => {
         entry.steer = undefined
@@ -379,7 +416,7 @@ export default {
         await marking
         // opencode asks the model again after a reply without text, and some Prime commands have none.
         if (!convert.wrote()) convert.note("Prime Agent finished without a text reply.")
-        await finish(stopReason === "max_tokens" ? "length" : "stop")
+        convert.end()
         live = false
         // The reply is complete, so a failure here must not mark it as failed.
         kept =
@@ -388,6 +425,7 @@ export default {
             console.error("Prime Agent plugin could not read the schedules:", error.message)
             return false
           }))
+        return () => finish(stopReason === "max_tokens" ? "length" : "stop")
       } finally {
         live = false
         entry.steer = undefined
@@ -405,15 +443,16 @@ export default {
       )
 
     // Shows work that Prime started by itself. ACP does not mark its end, so the plugin asks after a quiet period.
-    async function follow(waiting: Idle, convert: any, entry: Run, signal: AbortSignal) {
+    async function follow(waiting: Idle, show: (update: any, primeID: string) => void, entry: Run) {
       const { primeID } = waiting
+      const { signal } = entry
       const cancel = () => waiting.acp.notify("session/cancel", { sessionId: primeID })
       signal.addEventListener("abort", cancel, { once: true })
       entry.steer = steering(waiting.acp, primeID)
       try {
         for (let quiet = 0; ; quiet++) {
           for (const update of waiting.updates.splice(0)) {
-            convert.update(update)
+            show(update, primeID)
             quiet = 0
           }
           signal.throwIfAborted()
@@ -430,6 +469,40 @@ export default {
       }
     }
 
+    // After a stop, the next run of the chat can already be there.
+    const retire = (sessionID: string, entry: Run) => running.get(sessionID) === entry && running.delete(sessionID)
+
+    function start(sessionID: string) {
+      const abort = new AbortController()
+      const parts = new Readable({ objectMode: true, read() {} })
+      const entry: Run = {
+        since: Date.now(),
+        stop: () => abort.abort(),
+        signal: abort.signal,
+        waiting: new Set(),
+        parts,
+        reader: parts[Symbol.asyncIterator](),
+        open: true,
+        at: 0,
+      }
+      running.set(sessionID, entry)
+      if (!given.has(sessionID)) given.set(sessionID, new Set())
+      abort.signal.addEventListener("abort", () => retire(sessionID, entry) && given.get(sessionID)!.clear())
+      return entry
+    }
+
+    // A new step reads on from a run. False: Prime cannot take the new messages of this step during the run.
+    async function handOver(sessionID: string, entry: Run, prompt: any[]) {
+      const { fresh } = newestOf(prompt)
+      const { id } = newest.get(sessionID)!
+      const isText = fresh.every((message: any) => message.content.every((part: any) => part.type === "text"))
+      const text = fresh.map((message: any) => textOf(message.content)).join("\n\n")
+      // Prime refuses an ID that it knows, and the newest message can be a steer.
+      if (fresh.length > 0 && !(isText && (await entry.steer?.(text, randomUUID())))) return false
+      await mark(sessionID, { id, at: entry.at })
+      return true
+    }
+
     // opencode can reuse this object for a different model, so a run reads the model of its chat.
     function languageModel(modelId: string) {
       return {
@@ -441,29 +514,41 @@ export default {
           throw new Error("Prime Agent only supports streaming.")
         },
         async doStream(options: any) {
-          const abort = new AbortController()
-          const entry: Run = { stop: () => abort.abort() }
           const sessionID = options.headers["x-opencode-session-id"]
-          let open = true
+          const current = running.get(sessionID)
+          const entry = current ?? start(sessionID)
+          // The rest of the current run comes first, and then a run for the message that it could not take.
+          let late = current !== undefined && !(await handOver(sessionID, current, options.prompt))
+          if (!current || late) {
+            const work = (settled.get(sessionID) ?? Promise.resolve()).catch(() => {}).then(() => run(options, entry))
+            settled.set(sessionID, work)
+            work.then(
+              (end) => entry.parts.push(end),
+              (error) => entry.parts.push(error),
+            )
+          }
+          entry.open = !late
           return {
             stream: new ReadableStream({
-              start(controller) {
-                controller.enqueue({ type: "stream-start", warnings: [] })
-                running.set(sessionID, entry)
-                const work = (settled.get(sessionID) ?? Promise.resolve())
-                  .catch(() => {})
-                  .then(() => run(options, (part) => open && controller.enqueue(part), entry, abort.signal))
-                  .finally(() => running.get(sessionID) === entry && running.delete(sessionID))
-                settled.set(sessionID, work)
-                work.then(
-                  () => open && controller.close(),
-                  (error) => open && controller.error(error),
-                )
+              start: (controller) => controller.enqueue({ type: "stream-start", warnings: [] }),
+              async pull(controller) {
+                for (;;) {
+                  const { value } = await entry.reader.next()
+                  if (value instanceof Error) {
+                    entry.stop()
+                    throw value
+                  }
+                  if (typeof value !== "function") return controller.enqueue(value)
+                  if (!late) {
+                    if (entry.open) retire(sessionID, entry)
+                    controller.enqueue(await value())
+                    return controller.close()
+                  }
+                  late = false
+                  entry.open = true
+                }
               },
-              cancel() {
-                open = false
-                abort.abort()
-              },
+              cancel: () => entry.stop(),
             }),
           }
         },
@@ -759,6 +844,7 @@ export function makeConverter(emit: (part: any) => void) {
   let open: { kind: "text" | "reasoning"; source: string; id: string } | undefined
   let count = 0
   let wrote = false
+  let visible = false
   let used = 0
   let cost = 0
   let goal: string | undefined
@@ -768,7 +854,7 @@ export function makeConverter(emit: (part: any) => void) {
     open = undefined
   }
   const write = (kind: "text" | "reasoning", source: string, delta: string) => {
-    wrote ||= kind === "text"
+    if (kind === "text") wrote = visible = true
     if (open?.kind !== kind || open.source !== source) {
       end()
       open = { kind, source, id: `prime-${++count}` }
@@ -779,8 +865,16 @@ export function makeConverter(emit: (part: any) => void) {
   return {
     end,
     usage: () => ({ used, cost }),
-    busy: () => tools.size > 0,
     wrote: () => wrote,
+    // Ends a step before an update of the next Prime message. opencode repeats a step without text or tools.
+    split(update: any) {
+      const starts = ["agent_message_chunk", "agent_thought_chunk", "tool_call"].includes(update.sessionUpdate)
+      const continues = open && (!update.messageId || update.messageId === open.source)
+      if (!starts || continues || tools.size > 0 || !visible) return false
+      end()
+      wrote = visible = false
+      return true
+    },
     note: (value: string) => write("text", "note", value),
     update(update: any) {
       switch (update.sessionUpdate) {
@@ -790,6 +884,7 @@ export function makeConverter(emit: (part: any) => void) {
           return write("reasoning", update.messageId, update.content.text)
         case "tool_call": {
           end()
+          visible = true
           const toolName = update.title.toLowerCase().replace(/\W+/g, "_")
           tools.set(update.toolCallId, toolName)
           return emit({
@@ -837,6 +932,11 @@ function toBlock(part: any) {
       data: typeof part.data === "string" ? part.data : Buffer.from(part.data).toString("base64"),
     }
   return { type: "text", text: `[Attachment ${part.filename ?? part.mediaType} was left out: Prime cannot read it.]` }
+}
+
+function newestOf(prompt: any[]) {
+  const last = prompt.findLastIndex((message: any) => message.role !== "user" && message.role !== "system")
+  return { last, fresh: prompt.slice(last + 1).filter((message: any) => message.role === "user") }
 }
 
 function textOf(content: any): string {

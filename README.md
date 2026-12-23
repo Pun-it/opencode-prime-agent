@@ -64,7 +64,7 @@ If Prime Agent is in a different location, set the path in `opencode.jsonc`:
 - Send `/prime autonomous on --max-turns 40 --timeout-ms unlimited --gate "npm test"` to set limits and a quality gate. Then send the task. The default limits are 3 continuations, 12 turns, 80000 tokens, and 30 minutes.
 - Send `/prime refine` to let Prime Agent update its own notes.
 - Ask Prime Agent to do something at an interval, such as "check the build every 10 minutes". Each time, the work shows as a new reply in the chat.
-- Send a message during a run to steer the run.
+- Send a message during a run to steer the run. It shows as waiting until Prime Agent reads it. A message with an image waits for the end of the run.
 - Press stop to cancel the run.
 - Undo a message or move the chat to a different folder as usual. Prime Agent continues from that point with its own history.
 - Select the Build agent to continue without Prime Agent.

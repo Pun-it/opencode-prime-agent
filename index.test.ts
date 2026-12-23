@@ -90,3 +90,26 @@ test("a copied session gets a new header, drops a half line, and knows its cost"
   assert.ok(copy.endsWith("}}}\n"))
   assert.equal(spentIn(copy), 0.25 + 1e-7)
 })
+
+test("a step ends only before the next Prime message", () => {
+  const convert = makeConverter(() => {})
+  const text = (messageId: string) => ({ sessionUpdate: "agent_message_chunk", messageId, content: { text: "x" } })
+  const tool = { sessionUpdate: "tool_call", toolCallId: "t", title: "bash" }
+  const done = { sessionUpdate: "tool_call_update", toolCallId: "t", status: "completed" }
+  const splits = [
+    { ...text("a"), sessionUpdate: "agent_thought_chunk" },
+    text("a"),
+    text("a"),
+    tool,
+    tool,
+    done,
+    { sessionUpdate: "usage_update", used: 1 },
+    text("b"),
+    text("c"),
+  ].map((update) => {
+    const split = convert.split(update)
+    convert.update(update)
+    return split
+  })
+  assert.deepEqual(splits, [false, false, false, false, false, false, false, true, true])
+})
