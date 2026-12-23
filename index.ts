@@ -670,7 +670,7 @@ export function makeGoalGuard(limit: number, pause: () => void) {
       }
       if (!active) return
       if (update.sessionUpdate === "tool_call") return void tools++
-      if (update.sessionUpdate !== "agent_message_chunk") return
+      if (update.sessionUpdate !== "agent_message_chunk" && update.sessionUpdate !== "agent_thought_chunk") return
       if (message !== undefined && update.messageId !== message) end()
       message = update.messageId
     },
