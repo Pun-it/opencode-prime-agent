@@ -66,6 +66,8 @@ export default {
   id: PACKAGE,
   async setup(ctx: any) {
     const command: string = ctx.options?.command ?? findPrime()
+    const goalBudget: number = ctx.options?.goalBudget ?? 200_000
+    const goalStallLimit: number = ctx.options?.goalStallLimit ?? 3
     const running = new Map<string, Run>()
     const settled = new Map<string, Promise<unknown>>()
     // The messages that Prime got during its runs. A stop clears them, because Prime may not have read the last ones.
@@ -151,7 +153,7 @@ export default {
         name: "prime",
         description: "Switch to the Prime agent. Optional: a task, goal <objective>, autonomous on, or refine",
         execute: async ({ sessionID, prompt, delivery }: any) => {
-          const text = prompt.text.trim()
+          const text = goalText(prompt.text.trim(), goalBudget)
           await ctx.session.switchAgent({ sessionID, agent: AGENT })
           if (text) await ctx.session.prompt({ sessionID, ...prompt, text: COMMAND.test(text) ? `/${text}` : text, delivery })
         },
@@ -278,6 +280,15 @@ export default {
       signal.throwIfAborted()
       const sessionID: string = options.headers["x-opencode-session-id"]
       const convert = makeConverter((part) => entry.parts.push(part))
+      let pausing = false
+      let pausedGoal = false
+      let pause: (() => Promise<boolean>) | undefined
+      const guard = makeGoalGuard(goalStallLimit, () => {
+        if (pausing) return
+        pausing = true
+        convert.note(`Prime Agent made no progress for ${goalStallLimit} turns. Pausing its goal.`)
+        entry.stop()
+      })
       const finish = async (reason = "stop") => {
         const { used, cost } = convert.usage()
         const saved = await load(sessionID)
@@ -359,6 +370,7 @@ export default {
       let marking: Promise<void> | undefined
       let kept = false
       const acp = open(directory, saved?.primeID, (update) => {
+        guard.update(update)
         if (!live) return hear(sessionID, update)
         if (at !== undefined && latest) {
           marking = mark(sessionID, { id: latest.id, at })
@@ -369,8 +381,10 @@ export default {
       const cancel = () => {
         entry.steer = undefined
         if (!live) return acp.kill()
+        // A stopped goal would continue at the next turn, so the stop pauses it too.
+        if (guard.active && !closing) pausing = true
         acp.notify("session/cancel", { sessionId: saved!.primeID })
-        setTimeout(acp.kill, 5000).unref()
+        if (!pausing) setTimeout(acp.kill, 5000).unref()
       }
       signal.addEventListener("abort", cancel, { once: true })
       try {
@@ -382,6 +396,18 @@ export default {
         }
         await claim(sessionID, "running")
         const { primeID } = saved
+        pause = async () => {
+          const request = acp.call("session/prompt", {
+            sessionId: primeID,
+            prompt: [{ type: "text", text: "/goal pause" }],
+          })
+          const done = await Promise.race([
+            request.then(() => true, () => false),
+            sleep(10_000, undefined, { ref: false }).then(() => false),
+          ])
+          if (!done) acp.kill()
+          return done
+        }
         const set = async (configId: string, value?: string) => {
           const option = opened.configOptions?.find((option: any) => option.id === configId)
           if (value && value !== option?.currentValue)
@@ -413,7 +439,13 @@ export default {
         const answer = acp.call("session/prompt", { sessionId: primeID, prompt: blocks })
         entry.steer = steering(acp, primeID)
         const { stopReason } = await answer
+        guard.end()
         await marking
+        if (!closing && pausing && guard.active) {
+          pausedGoal = true
+          const paused = await pause?.()
+          convert.note(paused ? "Prime Agent paused its goal." : "Prime Agent could not pause its goal.")
+        }
         // opencode asks the model again after a reply without text, and some Prime commands have none.
         if (!convert.wrote()) convert.note("Prime Agent finished without a text reply.")
         convert.end()
@@ -430,6 +462,8 @@ export default {
         live = false
         entry.steer = undefined
         signal.removeEventListener("abort", cancel)
+        // A prompt that fails after a stop must not leave the goal active.
+        if (!closing && pausing && guard.active && !pausedGoal) await pause?.()
         if (!kept) disconnect(sessionID, acp)
         // A plugin reload stops the run too, and the next plugin instance continues it.
         if (!closing) await claim(sessionID, kept ? "waiting" : undefined)
@@ -597,6 +631,52 @@ function toTwin(model: any, copy: string) {
 }
 
 const effortOf = (variant?: string) => (variant === "none" ? "off" : variant === "default" ? undefined : variant)
+
+// An unbounded goal can continue forever, so a new goal gets a budget unless the user set one.
+export function goalText(text: string, budget: number) {
+  const match = /^goal\b([\s\S]*)$/.exec(text)
+  if (!(budget > 0) || !match) return text
+  const rest = match[1].trim()
+  if (!rest || /^(pause|resume|clear|status)\b/.test(rest) || /(^|\s)--(token-)?budget(\s|=|$)/.test(rest)) return text
+  return `goal --budget ${budget} ${rest}`
+}
+
+// Counts goal messages in a row that use no tool. Prime continues the goal after each one, even when it repeats itself.
+export function makeGoalGuard(limit: number, pause: () => void) {
+  let active = false
+  let message: string | undefined
+  let tools = 0
+  let stalls = 0
+  const end = () => {
+    if (message === undefined && tools === 0) return
+    stalls = tools > 0 ? 0 : stalls + 1
+    message = undefined
+    tools = 0
+    if (limit > 0 && stalls >= limit) {
+      stalls = 0
+      pause()
+    }
+  }
+  return {
+    get active() {
+      return active
+    },
+    update(update: any) {
+      if (update.sessionUpdate === "session_info_update") {
+        const status = update._meta?.[META]?.goal?.status
+        if (status) active = status === "active"
+        if (!active) stalls = 0
+        return
+      }
+      if (!active) return
+      if (update.sessionUpdate === "tool_call") return void tools++
+      if (update.sessionUpdate !== "agent_message_chunk") return
+      if (message !== undefined && update.messageId !== message) end()
+      message = update.messageId
+    },
+    end,
+  }
+}
 
 export function toPrimeModel(model: any, api: Api, baseUrl: string) {
   const efforts = (model.variants ?? []).map((variant: any) => effortOf(variant.id))

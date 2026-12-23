@@ -60,7 +60,9 @@ If Prime Agent is in a different location, set the path in `opencode.jsonc`:
 
 - Send `/prime` to switch the chat to the Prime agent, or select **Prime** in the agent list. Then write as in any other chat.
 - Send `/prime <task>` to switch and start in one step.
-- Send `/prime goal <objective>` to start a goal. Prime Agent continues until the goal is complete, paused, or out of budget.
+- Send `/prime goal <objective>` to start a goal. Prime Agent continues until the goal is complete, paused, or out of budget. A new goal gets a budget of 200000 tokens when you do not set one. Change it with the `goalBudget` option, or set 0 for no default.
+- The plugin pauses a goal after 3 goal replies in a row that use no tool. Change it with the `goalStallLimit` option, or set 0 to turn it off.
+- Stop pauses an active goal, so it does not continue when you come back.
 - Send `/prime autonomous on --max-turns 40 --timeout-ms unlimited --gate "npm test"` to set limits and a quality gate. Then send the task. The default limits are 3 continuations, 12 turns, 80000 tokens, and 30 minutes.
 - Send `/prime refine` to let Prime Agent update its own notes.
 - Ask Prime Agent to do something at an interval, such as "check the build every 10 minutes". Each time, the work shows as a new reply in the chat.

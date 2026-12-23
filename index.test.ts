@@ -3,7 +3,7 @@ import { createServer } from "node:http"
 import { json } from "node:stream/consumers"
 import { test } from "node:test"
 import { setTimeout as sleep } from "node:timers/promises"
-import { forkText, makeConverter, openGateway, spentIn } from "./index.ts"
+import { forkText, goalText, makeConverter, makeGoalGuard, openGateway, spentIn } from "./index.ts"
 
 test("a Prime turn becomes balanced fragments and settled tool calls", () => {
   const parts: any[] = []
@@ -89,6 +89,46 @@ test("a copied session gets a new header, drops a half line, and knows its cost"
   assert.deepEqual(JSON.parse(copy.split("\n")[0]), { type: "session", id: "new", cwd: "/b" })
   assert.ok(copy.endsWith("}}}\n"))
   assert.equal(spentIn(copy), 0.25 + 1e-7)
+})
+
+test("a new goal gets a budget unless it has one or is a control command", () => {
+  assert.equal(goalText("goal ship the release", 200000), "goal --budget 200000 ship the release")
+  assert.equal(goalText("goal --budget 5 ship the release", 200000), "goal --budget 5 ship the release")
+  assert.equal(goalText("goal --token-budget=5 ship it", 200000), "goal --token-budget=5 ship it")
+  assert.equal(goalText("goal pause", 200000), "goal pause")
+  assert.equal(goalText("goal", 200000), "goal")
+  assert.equal(goalText("goal ship it", 0), "goal ship it")
+  assert.equal(goalText("hello", 200000), "hello")
+})
+
+test("a goal that writes without a tool pauses after the limit", () => {
+  let paused = 0
+  const guard = makeGoalGuard(3, () => paused++)
+  const goal = (status: string) => ({
+    sessionUpdate: "session_info_update",
+    _meta: { "ai.primeintellect.prime-agent": { goal: { status, tokensUsed: 0, objective: "x" } } },
+  })
+  const text = (messageId: string, value = "blocked") =>
+    guard.update({ sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text: value } })
+
+  guard.update(goal("active"))
+  for (const id of ["a", "b", "c"]) text(id)
+  guard.end()
+  assert.equal(paused, 1)
+
+  // A tool call is progress.
+  text("d")
+  guard.update({ sessionUpdate: "tool_call", toolCallId: "t", title: "bash" })
+  text("e")
+  text("f")
+  guard.end()
+  assert.equal(paused, 1)
+
+  // A finished goal is not paused.
+  guard.update(goal("complete"))
+  for (const id of ["g", "h", "i"]) text(id)
+  guard.end()
+  assert.equal(paused, 1)
 })
 
 test("a step ends only before the next Prime message", () => {
