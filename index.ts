@@ -645,9 +645,12 @@ async function target(id: string) {
     throw new Error(`Prime Agent cannot use the model ${id}. Select a different model, or use the build agent.`)
   const provider = (await ctx.provider.get({ providerID: model.providerID })).data
   const { active, resolve } = ctx.integration.connection
-  const connection = await active(provider.integrationID ?? provider.id)
+  const integration = provider.integrationID ?? provider.id
+  const connection = await active(integration)
   const login = connection && (await resolve(connection))
-  if (login && login.type !== "key")
+  // opencode sends its own account token like a key. It changes the requests of other account logins.
+  const token = login?.type === "oauth" && integration === "opencode" ? login.access : undefined
+  if (login && login.type !== "key" && !token)
     throw new Error(
       `Prime Agent cannot use the account login of ${provider.name}. Connect an API key, or select a different model.`,
     )
@@ -658,7 +661,9 @@ async function target(id: string) {
     model: model.modelID,
     headers: {
       ...model.headers,
-      ...(key && (api.path === "messages" ? { "x-api-key": key } : { authorization: `Bearer ${key}` })),
+      ...(token || (key && api.path !== "messages")
+        ? { authorization: `Bearer ${token ?? key}` }
+        : key && { "x-api-key": key }),
     },
   }
 }

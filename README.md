@@ -75,13 +75,13 @@ Do not use the opencode `/goal` command with the Prime agent. Use `/prime goal`.
 
 ## Models and keys
 
-A Prime Agent login is not necessary. The Prime agent uses the model that you selected in the chat, with the API key that opencode already has.
+A Prime Agent login is not necessary. The Prime agent uses the model that you selected in the chat, with the API key or the OpenCode account that opencode already has.
 
 - The key stays in opencode. Prime Agent calls a local address, and the plugin adds the key to each request in memory. The plugin does not write the key to a file.
 - Prime Agent can use only the models that you selected in a Prime chat. Its subagents cannot select a different one.
 - Prime Agent and its commands do not get the values of environment variables that end in `_API_KEY`.
 - The model must use the OpenAI chat, OpenAI responses, or Anthropic messages format. This includes most OpenCode Go models. For other models, the chat shows an error.
-- An account login, such as a ChatGPT or GitHub Copilot subscription, does not work. The provider needs an API key.
+- An OpenCode account works. A different account login, such as a ChatGPT or GitHub Copilot subscription, does not work. These providers need an API key.
 - The free OpenCode Zen models do not work. OpenCode accepts them only from its own agents.
 
 The plugin keeps the sessions and settings of Prime Agent in `~/.local/share/opencode-prime-agent`. If you also use Prime Agent in a terminal, its files in `~/.prime` do not change.
